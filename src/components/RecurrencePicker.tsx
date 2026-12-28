@@ -31,7 +31,7 @@ export function RecurrencePicker<R extends ItemRecurrence>({ value, onChange, al
         <div>
           <div className="flex gap-1">{WEEKDAYS.map((d, i) => (
             <button type="button" key={d} onClick={() => toggleDay(i)}
-              className={"flex-1 rounded-lg py-2 text-xs font-semibold " + ((value.weekdays ?? []).includes(i) ? "bg-blue-700 text-white" : "bg-slate-100 text-slate-700")}>{d}</button>
+              className={"flex-1 rounded-lg py-2 text-xs font-semibold " + ((value.weekdays ?? []).includes(i) ? "bg-brand-700 text-white" : "bg-slate-100 text-slate-700")}>{d}</button>
           ))}</div>
           {r === "biweekly" && <p className="mt-1 text-xs text-slate-500">Uma semana sim, outra não, contando a partir da semana da data de início.</p>}
         </div>

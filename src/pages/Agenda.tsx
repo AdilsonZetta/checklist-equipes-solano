@@ -93,9 +93,9 @@ export default function Agenda() {
                         <li key={i.id} className="flex flex-wrap items-center gap-1.5 px-3 py-2 text-sm">
                           <span className="mr-1">{i.title}</span>
                           <PriorityBadge p={i.priority} hideMedia />
-                          {i.recurrence !== "inherit" && <Chip className="bg-violet-100 text-violet-800"><CalendarClock size={11} />{recurrenceText(i)}</Chip>}
+                          {i.recurrence !== "inherit" && <Chip className="bg-orange-100 text-orange-800"><CalendarClock size={11} />{recurrenceText(i)}</Chip>}
                           {i.due_time && <Chip><Clock size={11} />{fmtTime(i.due_time)}</Chip>}
-                          {i.assigned_to?.length > 0 && <Chip className="bg-blue-50 text-blue-800"><User size={11} />{i.assigned_to.map((u) => nameOf(u).split(" ")[0]).join(", ")}</Chip>}
+                          {i.assigned_to?.length > 0 && <Chip className="bg-brand-50 text-brand-800"><User size={11} />{i.assigned_to.map((u) => nameOf(u).split(" ")[0]).join(", ")}</Chip>}
                         </li>
                       ))}
                     </ul>

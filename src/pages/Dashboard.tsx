@@ -150,6 +150,6 @@ export default function Dashboard() {
 }
 
 function Kpi({ label, value, tone, hint }: { label: string; value: string; tone: "blue" | "green" | "red" | "slate"; hint?: string }) {
-  const c = { blue: "text-blue-700", green: "text-emerald-700", red: "text-red-600", slate: "text-slate-800" }[tone];
+  const c = { blue: "text-brand-700", green: "text-emerald-700", red: "text-red-600", slate: "text-slate-800" }[tone];
   return <div className="card"><div className="text-xs font-semibold uppercase text-slate-500">{label}</div><div className={"text-2xl font-bold " + c}>{value}</div>{hint && <div className="text-[11px] text-slate-500">{hint}</div>}</div>;
 }

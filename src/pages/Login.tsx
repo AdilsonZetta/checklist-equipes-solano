@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { CheckSquare } from "lucide-react";
 import { errMsg, supabase } from "../lib/supabase";
-import { ErrorBox } from "../components/ui";
+import { ErrorBox, LOGO_URL } from "../components/ui";
 
 export default function Login() {
   const [needsBootstrap, setNeedsBootstrap] = useState<boolean | null>(null);
@@ -29,15 +28,18 @@ export default function Login() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-blue-700 to-blue-900 p-4">
-      <form onSubmit={submit} className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl">
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-gradient-to-br from-brand-700 via-brand-800 to-brand-950 p-4">
+      <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-glow/40 blur-3xl" />
+      <div className="pointer-events-none absolute -bottom-28 -left-20 h-80 w-80 rounded-full bg-ujorange/30 blur-3xl" />
+      <form onSubmit={submit} className="relative w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl">
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-700 text-white"><CheckSquare size={30} /></div>
-          <h1 className="text-xl font-bold">Checklist Operacional</h1>
+          <img src={LOGO_URL} alt="Ujump Park" className="mb-3 h-28 w-auto object-contain" />
+          <h1 className="text-xl font-extrabold text-brand-950">Checklist <span className="text-gradient-brand">Operacional</span></h1>
+          <p className="mb-1 text-xs font-bold uppercase tracking-widest text-ujorange">Equipe Ujump Park</p>
           <p className="text-sm text-slate-500">{needsBootstrap ? "Primeiro acesso: crie a conta do administrador" : "Entre com seu e-mail e senha"}</p>
         </div>
         {needsBootstrap && (
-          <div className="mb-4 rounded-xl bg-blue-50 p-3 text-xs text-blue-800">
+          <div className="mb-4 rounded-xl bg-brand-50 p-3 text-xs text-brand-800">
             Nenhum usuário cadastrado ainda. A conta criada agora será o <b>administrador</b> do sistema. Depois, os colaboradores são cadastrados por você em Gestão → Usuários.
           </div>
         )}

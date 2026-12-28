@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { CalendarDays, CheckSquare, History as HistoryIcon, LayoutDashboard, LogOut, Settings, UserCircle } from "lucide-react";
+import { Flash, LOGO_URL } from "./components/ui";
 import { useAuth } from "./auth";
 import { Spinner } from "./components/ui";
 import Login from "./pages/Login";
@@ -20,6 +21,7 @@ export default function App() {
   if (!profile || !profile.active) {
     return (
       <div className="mx-auto max-w-md p-6 pt-20 text-center">
+        <img src={LOGO_URL} alt="Ujump Park" className="mx-auto mb-4 h-24 w-auto" />
         <h1 className="mb-2 text-xl font-bold">Sem acesso ao Checklist</h1>
         <p className="mb-6 text-sm text-slate-600">
           {profile && !profile.active ? "Seu usuário foi desativado." : "Esta conta ainda não tem perfil no sistema de checklist."} Fale com o administrador.
@@ -37,18 +39,18 @@ export default function App() {
   ];
   return (
     <div className="min-h-screen pb-24 sm:pb-6">
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-brand-100 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
           <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-700 text-white"><CheckSquare size={18} /></div>
+            <img src={LOGO_URL} alt="Ujump Park" className="h-10 w-auto shrink-0 object-contain" />
             <div className="leading-tight">
-              <div className="text-sm font-bold">Checklist Operacional</div>
+              <div className="text-sm font-extrabold text-brand-900">Checklist <span className="text-gradient-brand">Operacional</span></div>
               <div className="text-[11px] text-slate-500">{profile.full_name} · {profile.role === "admin" ? "Administrador" : "Colaborador"}</div>
             </div>
           </div>
           <nav className="hidden gap-1 sm:flex">
             {nav.map((n) => (
-              <NavLink key={n.to} to={n.to} className={({ isActive }) => "rounded-lg px-3 py-2 text-sm font-medium " + (isActive ? "bg-blue-50 text-blue-700" : "text-slate-600 hover:bg-slate-100")}>{n.label}</NavLink>
+              <NavLink key={n.to} to={n.to} className={({ isActive }) => "rounded-lg px-3 py-2 text-sm font-medium " + (isActive ? "bg-gradient-brand text-white shadow-sm" : "text-slate-600 hover:bg-brand-50 hover:text-brand-700")}>{n.label}</NavLink>
             ))}
           </nav>
           <div className="flex items-center gap-1">
@@ -56,8 +58,10 @@ export default function App() {
             <button onClick={signOut} className="rounded-lg p-2 text-slate-600 hover:bg-slate-100" aria-label="Sair"><LogOut size={20} /></button>
           </div>
         </div>
+        <div className="h-1 bg-gradient-to-r from-brand-700 via-glow to-ujorange" />
       </header>
       <main className="mx-auto max-w-5xl px-4 py-4">
+        <Flash />
         <Suspense fallback={<Spinner />}>
         <Routes>
           <Route path="/" element={<Navigate to="/hoje" replace />} />
@@ -73,11 +77,11 @@ export default function App() {
         </Routes>
         </Suspense>
       </main>
-      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] sm:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-brand-100 bg-white pb-[env(safe-area-inset-bottom)] sm:hidden">
         <div className="flex">
           {nav.map((n) => (
-            <NavLink key={n.to} to={n.to} className={({ isActive }) => "flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-medium " + (isActive ? "text-blue-700" : "text-slate-500")}>
-              <n.icon size={22} />{n.label}
+            <NavLink key={n.to} to={n.to} className={({ isActive }) => "flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-medium " + (isActive ? "text-brand-700" : "text-slate-500")}>
+              {({ isActive }) => (<><span className={"flex h-8 w-12 items-center justify-center rounded-full transition " + (isActive ? "bg-brand-100" : "")}><n.icon size={21} /></span>{n.label}</>)}
             </NavLink>
           ))}
         </div>

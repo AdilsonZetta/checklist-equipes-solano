@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, ChevronLeft, ChevronRight, Clock, RefreshCw } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Clock, Pencil, RefreshCw } from "lucide-react";
 import { useAuth } from "../auth";
 import { supabase } from "../lib/supabase";
 import { useTeams } from "../lib/data";
@@ -107,20 +107,27 @@ export default function Today() {
                 {list.map((r) => {
                   const st = displayStatus(r); const tm = teamOf(r.team_id);
                   return (
-                    <Link key={r.id} to={"/execucao/" + r.id + (onlyMine ? "?minhas=1" : "")} className="card block transition hover:border-blue-300 active:scale-[.99]">
+                    <div key={r.id} className="card p-0 transition hover:border-brand-300">
+                    <Link to={"/execucao/" + r.id + (onlyMine ? "?minhas=1" : "")} className="block p-4 active:scale-[.99]">
                       <div className="mb-1 flex items-start justify-between gap-2">
                         <div className="font-semibold text-slate-900">{r.title}</div><Badge status={st} />
                       </div>
                       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
                         {tm && <span className="flex items-center gap-1.5"><TeamDot color={tm.color} />{tm.name}</span>}
                         {r.due_time && <span className="flex items-center gap-1"><Clock size={12} />até {fmtTime(r.due_time)}</span>}
-                        {r.mine > 0 && <span className="font-semibold text-blue-700">{r.mine} atribuída(s) a você</span>}
+                        {r.mine > 0 && <span className="font-semibold text-brand-700">{r.mine} atribuída(s) a você</span>}
                         {r.vCritical > 0 && <span className="font-semibold text-red-600">⚠ {r.vCritical} crítica(s) pendente(s)</span>}
                         {r.vIssues > 0 && <span className="flex items-center gap-1 font-semibold text-red-600"><AlertTriangle size={12} />{r.vIssues} com problema</span>}
                       </div>
                       <div className="flex items-center gap-3"><Progress done={r.vDone} total={r.vTotal} className="flex-1" />
                         <span className="text-xs font-semibold text-slate-600">{r.vDone}/{r.vTotal} — {pct(r.vDone, r.vTotal)}%</span></div>
                     </Link>
+                    {canManage(r.team_id) && (
+                      <div className="flex justify-end border-t border-brand-50 px-3 py-1.5">
+                        <Link to={"/modelo/" + r.template_id + "?voltar=" + encodeURIComponent("/hoje")} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold text-brand-700 hover:bg-brand-50"><Pencil size={13} />Editar tarefas</Link>
+                      </div>
+                    )}
+                    </div>
                   );
                 })}
               </div>

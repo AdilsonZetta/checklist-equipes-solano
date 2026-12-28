@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { AlertTriangle, ArrowLeft, Ban, Check, ChevronDown, ChevronUp, Clock, HelpCircle, MessageSquare, RotateCcw, ScrollText, User } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Ban, Pencil, RefreshCw, Check, ChevronDown, ChevronUp, Clock, HelpCircle, MessageSquare, RotateCcw, ScrollText, User } from "lucide-react";
 import { useAuth } from "../auth";
 import { errMsg, supabase } from "../lib/supabase";
 import { useProfiles } from "../lib/data";
@@ -28,6 +28,8 @@ export default function RunDetail() {
   const [who, setWho] = useState(sp.get("minhas") ? "me" : "");
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const { nameOf } = useProfiles();
 
   const load = useCallback(async () => {
@@ -72,6 +74,19 @@ export default function RunDetail() {
     await load(); setBusy(null);
   }
 
+  async function syncToday() {
+    if (!run) return;
+    setErr(null); setSyncMsg(null); setSyncing(true);
+    const { data, error } = await supabase.rpc("chk_sync_today_run", { p_template: run.template_id });
+    if (error) setErr(errMsg(error));
+    else {
+      const r = data as { run_id: string | null; added: number; updated: number; removed: number };
+      setSyncMsg(r.run_id ? "Checklist atualizado com o modelo: " + r.added + " nova(s), " + r.updated + " atualizada(s), " + r.removed + " removida(s). Tarefas já marcadas foram mantidas." : "Nenhuma tarefa do modelo cai hoje.");
+      await load();
+    }
+    setSyncing(false);
+  }
+
   if (!run) return <Spinner />;
   const st = displayStatus(run);
   const future = run.run_date > todayStr();
@@ -80,7 +95,16 @@ export default function RunDetail() {
 
   return (
     <div className="mx-auto max-w-2xl">
-      <Link to="/hoje" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-600"><ArrowLeft size={16} />Voltar</Link>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <Link to="/hoje" className="inline-flex items-center gap-1 text-sm text-slate-600"><ArrowLeft size={16} />Voltar</Link>
+        {manager && (
+          <div className="flex flex-wrap gap-2">
+            {run.run_date === todayStr() && <button onClick={syncToday} disabled={syncing} className="btn btn-ghost px-3 py-1.5 text-xs" title="Aplica neste checklist as últimas mudanças do modelo"><RefreshCw size={14} className={syncing ? "animate-spin" : ""} />Atualizar checklist de hoje</button>}
+            <Link to={"/modelo/" + run.template_id + "?voltar=" + encodeURIComponent("/execucao/" + run.id)} className="btn btn-primary px-3 py-1.5 text-xs"><Pencil size={14} />Editar tarefas</Link>
+          </div>
+        )}
+      </div>
+      {syncMsg && <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">✓ {syncMsg}</div>}
       <div className="card mb-4">
         <div className="mb-1 flex items-start justify-between gap-2"><h1 className="text-lg font-bold">{run.title}</h1><Badge status={st} /></div>
         <div className="mb-3 flex flex-wrap gap-x-3 text-xs text-slate-500">
@@ -117,7 +141,7 @@ export default function RunDetail() {
             <div className="flex items-start gap-3">
               <button disabled={busy === it.id || future} onClick={() => setStatus(it, it.status === "done" ? "pending" : "done")} aria-label={it.status === "done" ? "Desmarcar" : "Concluir"}
                 className={"flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 transition active:scale-90 " +
-                  (it.status === "done" ? "border-emerald-500 bg-emerald-500 text-white" : it.status === "issue" ? "border-red-500 bg-red-500 text-white" : it.status === "na" ? "border-slate-400 bg-slate-300 text-white" : "border-slate-300 bg-white text-transparent hover:border-blue-500")}>
+                  (it.status === "done" ? "border-emerald-500 bg-emerald-500 text-white" : it.status === "issue" ? "border-red-500 bg-red-500 text-white" : it.status === "na" ? "border-slate-400 bg-slate-300 text-white" : "border-slate-300 bg-white text-transparent hover:border-brand-500")}>
                 {it.status === "issue" ? <AlertTriangle size={20} strokeWidth={2.5} /> : it.status === "na" ? <Ban size={20} /> : <Check size={22} strokeWidth={3} />}
               </button>
               <div className="min-w-0 flex-1">
@@ -129,14 +153,14 @@ export default function RunDetail() {
                   {it.status !== "pending" && <ItemStatusBadge s={it.status} />}
                   {it.due_time && <Chip className={late ? "bg-red-100 text-red-700" : ""}><Clock size={11} />até {fmtTime(it.due_time)}</Chip>}
                   {!it.due_time && late && <Chip className="bg-red-100 text-red-700">Atrasada</Chip>}
-                  {it.assigned_to?.length > 0 && <Chip className="bg-blue-50 text-blue-800"><User size={11} />{it.assigned_to.map((u) => (u === uid ? "Você" : nameOf(u).split(" ")[0])).join(", ")}</Chip>}
+                  {it.assigned_to?.length > 0 && <Chip className="bg-brand-50 text-brand-800"><User size={11} />{it.assigned_to.map((u) => (u === uid ? "Você" : nameOf(u).split(" ")[0])).join(", ")}</Chip>}
                 </div>
                 {it.description && <div className="mt-1 text-xs text-slate-500">{it.description}</div>}
                 {it.instructions && (
-                  <button onClick={() => setHelp(help === it.id ? null : it.id)} className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-blue-700">
+                  <button onClick={() => setHelp(help === it.id ? null : it.id)} className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-brand-700">
                     <HelpCircle size={13} />Como fazer{help === it.id ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>
                 )}
-                {help === it.id && <div className="mt-1 whitespace-pre-wrap rounded-lg bg-blue-50 p-2 text-xs text-slate-700">{it.instructions}</div>}
+                {help === it.id && <div className="mt-1 whitespace-pre-wrap rounded-lg bg-brand-50 p-2 text-xs text-slate-700">{it.instructions}</div>}
                 {it.status !== "pending" && it.checked_at && <div className={"mt-1 text-xs " + (it.status === "issue" ? "text-red-700" : "text-emerald-700")}>{it.status === "issue" ? "⚠" : "✓"} {nameOf(it.checked_by)} · {fmtDateTime(it.checked_at)}</div>}
                 {it.note && !editing && <div className={"mt-1 rounded-lg px-2 py-1 text-xs " + (it.status === "issue" ? "bg-red-100 text-red-800" : "bg-slate-100 text-slate-700")}>📝 {it.note}</div>}
                 {it.requires_note && !it.note && it.status === "pending" && <div className="mt-1 text-[11px] font-medium text-amber-700">Exige observação</div>}
@@ -169,7 +193,7 @@ export default function RunDetail() {
             </div>
           </li>); })}
       </ul>
-      <button onClick={() => setShowLog((v) => !v)} className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-blue-700"><ScrollText size={16} />{showLog ? "Ocultar" : "Ver"} trilha de auditoria ({log.length})</button>
+      <button onClick={() => setShowLog((v) => !v)} className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-brand-700"><ScrollText size={16} />{showLog ? "Ocultar" : "Ver"} trilha de auditoria ({log.length})</button>
       {showLog && (
         <ul className="mt-2 divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white text-sm">
           {log.length === 0 && <li className="p-3 text-slate-500">Nenhuma ação registrada ainda.</li>}

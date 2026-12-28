@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowLeft, ArrowUp, CalendarClock, Clock, Copy, Pause, Plus, Settings2, Trash2, User, Wand2 } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, CalendarClock, Check, Clock, Copy, Pause, Pencil, Play, Plus, RefreshCw, Trash2, User, Wand2 } from "lucide-react";
 import { useAuth } from "../auth";
 import { errMsg, supabase } from "../lib/supabase";
 import { useProfiles, useTeams } from "../lib/data";
@@ -46,6 +46,8 @@ export default function TemplateEditor() {
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [customShift, setCustomShift] = useState(false);
+  const [syncToday, setSyncToday] = useState(true);
+  const back = sp.get("voltar");
   const today = todayStr();
 
   useEffect(() => {
@@ -134,7 +136,20 @@ export default function TemplateEditor() {
       }
       const toInsert = clean.map((i, pos) => ({ i, pos })).filter(({ i }) => duplicate || isNew || !i.id).map(({ i, pos }) => ({ template_id: tid, ...row(i, pos) }));
       if (toInsert.length) { const { error } = await supabase.from("chk_template_items").insert(toInsert); if (error) throw error; }
-      nav("/gestao?aba=modelos");
+      let flash = duplicate ? "Modelo duplicado." : "Modelo salvo.";
+      if (syncToday && !duplicate) {
+        const { data: s, error: se } = await supabase.rpc("chk_sync_today_run", { p_template: tid });
+        if (se) flash += " Não foi possível atualizar o checklist de hoje: " + errMsg(se);
+        else {
+          const r = s as { run_id: string | null; created: boolean; added: number; updated: number; removed: number };
+          if (r.run_id) {
+            const parts = [r.added && r.added + " nova(s)", r.updated && r.updated + " atualizada(s)", r.removed && r.removed + " removida(s)"].filter(Boolean);
+            flash += r.created ? " Checklist de hoje criado." : " Checklist de hoje atualizado" + (parts.length ? " (" + parts.join(", ") + ")" : "") + " — tarefas já marcadas foram mantidas.";
+          } else if (r.removed) flash += " Nenhuma tarefa cai hoje — checklist de hoje removido.";
+          else flash += " Nenhuma tarefa deste modelo cai hoje.";
+        }
+      }
+      nav(back && back.startsWith("/") ? back : "/gestao?aba=modelos", { state: { flash } });
     } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
   }
   async function remove() {
@@ -146,8 +161,8 @@ export default function TemplateEditor() {
   if (loading) return <Spinner />;
   return (
     <div className="mx-auto max-w-2xl">
-      <Link to="/gestao?aba=modelos" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-600"><ArrowLeft size={16} />Modelos</Link>
-      <PageHeader title={isNew ? "Novo modelo de checklist" : "Editar modelo"} subtitle={isNew ? undefined : "Alterações valem para os próximos checklists gerados (os já gerados não mudam)."} />
+      <Link to={back && back.startsWith("/") ? back : "/gestao?aba=modelos"} className="mb-3 inline-flex items-center gap-1 text-sm text-slate-600"><ArrowLeft size={16} />{back ? "Voltar" : "Modelos"}</Link>
+      <PageHeader title={isNew ? "Novo modelo de checklist" : "Editar modelo"} subtitle={isNew ? undefined : "As mudanças valem para os próximos dias e, ao salvar, também atualizam o checklist de hoje (tarefas já marcadas são mantidas)."} />
       <ErrorBox msg={err} />
       <div className="card mb-4 space-y-3">
         <div><label className="label">Nome do checklist</label><input className="input" value={t.title ?? ""} onChange={(e) => setT({ ...t, title: e.target.value })} placeholder="Ex.: Abertura da loja" /></div>
@@ -158,8 +173,8 @@ export default function TemplateEditor() {
         </div>
         <div><label className="label">Turno / horário</label>
           <div className="flex flex-wrap gap-1.5">
-            {SHIFTS.map((s) => <button type="button" key={s} onClick={() => { setCustomShift(false); setT({ ...t, shift: s }); }} className={"rounded-full px-3 py-1.5 text-sm font-medium " + (!customShift && t.shift === s ? "bg-blue-700 text-white" : "bg-slate-100 text-slate-700")}>{s}</button>)}
-            <button type="button" onClick={() => setCustomShift(true)} className={"rounded-full px-3 py-1.5 text-sm font-medium " + (customShift ? "bg-blue-700 text-white" : "bg-slate-100 text-slate-700")}>Outro...</button>
+            {SHIFTS.map((s) => <button type="button" key={s} onClick={() => { setCustomShift(false); setT({ ...t, shift: s }); }} className={"rounded-full px-3 py-1.5 text-sm font-medium " + (!customShift && t.shift === s ? "bg-brand-700 text-white" : "bg-slate-100 text-slate-700")}>{s}</button>)}
+            <button type="button" onClick={() => setCustomShift(true)} className={"rounded-full px-3 py-1.5 text-sm font-medium " + (customShift ? "bg-brand-700 text-white" : "bg-slate-100 text-slate-700")}>Outro...</button>
           </div>
           {customShift && <input className="input mt-2" placeholder="Nome do turno" value={t.shift ?? ""} onChange={(e) => setT({ ...t, shift: e.target.value })} />}
         </div>
@@ -177,11 +192,11 @@ export default function TemplateEditor() {
         <h2 className="font-bold">Tarefas ({items.length})</h2>
         {items.length > 0 && <span className="text-xs text-slate-500">{dueToday} tarefa(s) caem hoje</span>}
       </div>
-      <p className="mb-3 text-xs text-slate-500">Cada tarefa segue a recorrência do checklist, mas pode ter a sua própria (semanal, anual, única...), responsável, prioridade e horário em <b>Configurações</b>. No dia, cada pessoa vê só as tarefas programadas para aquela data.</p>
+      <p className="mb-3 text-xs text-slate-500">Cada tarefa segue a recorrência do checklist, mas pode ter a sua própria (semanal, anual, única...), responsável, prioridade, horário e instruções — é só tocar em <b>Editar</b> na tarefa. No dia, cada pessoa vê só as tarefas programadas para aquela data.</p>
       {isNew && items.length === 0 && (
         <div className="card mb-3">
-          <div className="mb-2 flex items-center gap-2 text-sm font-semibold"><Wand2 size={16} className="text-blue-700" />Começar com uma sugestão</div>
-          <div className="flex flex-wrap gap-2">{PRESETS.map((p) => <button key={p.name} type="button" onClick={() => applyPreset(p)} className="rounded-full bg-blue-50 px-3 py-1.5 text-sm font-medium text-blue-800 hover:bg-blue-100">{p.name}</button>)}</div>
+          <div className="mb-2 flex items-center gap-2 text-sm font-semibold"><Wand2 size={16} className="text-brand-700" />Começar com uma sugestão</div>
+          <div className="flex flex-wrap gap-2">{PRESETS.map((p) => <button key={p.name} type="button" onClick={() => applyPreset(p)} className="rounded-full bg-brand-50 px-3 py-1.5 text-sm font-medium text-brand-800 hover:bg-brand-100">{p.name}</button>)}</div>
         </div>
       )}
       <div className="space-y-2">
@@ -189,15 +204,16 @@ export default function TemplateEditor() {
           const isOpen = open === it.key;
           const next = it.recurrence !== "inherit" && isSpecialRecurrence(it.recurrence) ? nextOccurrence(tplLike, { ...it, active: true }, today) : null;
           return (
-            <div key={it.key} className={"card p-3 " + (it.active ? "" : "opacity-70") + (isOpen ? " border-blue-300 ring-2 ring-blue-50" : "")}>
+            <div key={it.key} className={"card p-3 " + (it.active ? "" : "opacity-70") + (isOpen ? " border-brand-300 ring-2 ring-brand-50" : "")}>
               <div className="flex items-start gap-2">
                 <span className="mt-2.5 w-5 shrink-0 text-right text-xs font-bold text-slate-400">{i + 1}</span>
                 <div className="min-w-0 flex-1">
-                  <input className="input" value={it.title} onChange={(e) => upd(it.key, { title: e.target.value })} placeholder="O que deve ser feito" />
+                  <input className="input font-medium" value={it.title} onChange={(e) => upd(it.key, { title: e.target.value })} placeholder="O que deve ser feito" aria-label={"Título da tarefa " + (i + 1)} />
+                  {it.description && !isOpen && <div className="mt-1 text-xs text-slate-500">{it.description}</div>}
                   <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                    <Chip className={it.recurrence === "inherit" ? "" : "bg-violet-100 text-violet-800"}><CalendarClock size={11} />{it.recurrence === "inherit" ? recurrenceText(tplLike) : recurrenceText(it)}</Chip>
+                    <Chip className={it.recurrence === "inherit" ? "" : "bg-orange-100 text-orange-800"}><CalendarClock size={11} />{it.recurrence === "inherit" ? recurrenceText(tplLike) : recurrenceText(it)}</Chip>
                     <PriorityBadge p={it.priority} hideMedia />
-                    {it.assigned_to.length > 0 && <Chip className="bg-blue-50 text-blue-800"><User size={11} />{it.assigned_to.map((u) => nameOf(u).split(" ")[0]).join(", ")}</Chip>}
+                    {it.assigned_to.length > 0 && <Chip className="bg-brand-50 text-brand-800"><User size={11} />{it.assigned_to.map((u) => nameOf(u).split(" ")[0]).join(", ")}</Chip>}
                     {it.due_time && <Chip><Clock size={11} />até {fmtTime(it.due_time)}</Chip>}
                     {!it.required && <Chip>Opcional</Chip>}
                     {it.requires_note && <Chip>Exige obs.</Chip>}
@@ -205,16 +221,22 @@ export default function TemplateEditor() {
                     {next && <Chip className="bg-emerald-50 text-emerald-800">Próxima: {fmtDate(next, { day: "2-digit", month: "2-digit", year: "numeric" })}</Chip>}
                   </div>
                 </div>
-                <div className="flex shrink-0 flex-col">
-                  <button type="button" className={"rounded p-1 " + (isOpen ? "bg-blue-100 text-blue-700" : "text-slate-500 hover:bg-slate-100")} onClick={() => setOpen(isOpen ? null : it.key)} aria-label="Configurações da tarefa" title="Configurações da tarefa"><Settings2 size={16} /></button>
-                  <button type="button" className="rounded p-1 text-slate-500 hover:bg-slate-100" onClick={() => move(i, -1)} aria-label="Subir"><ArrowUp size={16} /></button>
-                  <button type="button" className="rounded p-1 text-slate-500 hover:bg-slate-100" onClick={() => move(i, 1)} aria-label="Descer"><ArrowDown size={16} /></button>
-                  <button type="button" className="rounded p-1 text-red-500 hover:bg-red-50" onClick={() => setItems((xs) => xs.filter((x) => x.key !== it.key))} aria-label="Remover"><Trash2 size={16} /></button>
-                </div>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2">
+                <button type="button" onClick={() => setOpen(isOpen ? null : it.key)}
+                  className={"inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold " + (isOpen ? "bg-brand-700 text-white" : "bg-brand-50 text-brand-700 hover:bg-brand-100")}>
+                  {isOpen ? <><Check size={14} />Fechar edição</> : <><Pencil size={14} />Editar</>}</button>
+                <button type="button" onClick={() => upd(it.key, { active: !it.active })} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">
+                  {it.active ? <><Pause size={13} />Pausar</> : <><Play size={13} />Reativar</>}</button>
+                <span className="flex-1" />
+                <button type="button" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Subir" title="Subir"><ArrowUp size={16} /></button>
+                <button type="button" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30" disabled={i === items.length - 1} onClick={() => move(i, 1)} aria-label="Descer" title="Descer"><ArrowDown size={16} /></button>
+                <button type="button" className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
+                  onClick={() => { if (!it.id || confirm("Excluir a tarefa \"" + (it.title || "sem título") + "\"? O histórico dos dias anteriores é mantido.")) setItems((xs) => xs.filter((x) => x.key !== it.key)); }}><Trash2 size={13} />Excluir</button>
               </div>
               {isOpen && (
                 <div className="mt-3 space-y-4 border-t border-slate-100 pt-3">
-                  <div className="text-xs font-bold uppercase tracking-wide text-blue-700">Configurações avançadas da tarefa</div>
+                  <div className="text-xs font-bold uppercase tracking-wide text-brand-700">Configurações avançadas da tarefa</div>
                   <div><label className="label">Quando aparece</label>
                     <RecurrencePicker allowInherit value={it} inheritHint={recurrenceText(tplLike)} onChange={(v) => upd(it.key, v)} />
                     {it.recurrence !== "inherit" && it.recurrence !== "once" && (
@@ -225,10 +247,10 @@ export default function TemplateEditor() {
                   </div>
                   <div><label className="label">Responsável</label>
                     <div className="flex flex-wrap gap-1.5">
-                      <button type="button" onClick={() => upd(it.key, { assigned_to: [] })} className={"rounded-full px-3 py-1.5 text-xs font-semibold " + (it.assigned_to.length === 0 ? "bg-blue-700 text-white" : "bg-slate-100 text-slate-700")}>Equipe toda</button>
+                      <button type="button" onClick={() => upd(it.key, { assigned_to: [] })} className={"rounded-full px-3 py-1.5 text-xs font-semibold " + (it.assigned_to.length === 0 ? "bg-brand-700 text-white" : "bg-slate-100 text-slate-700")}>Equipe toda</button>
                       {members.map((u) => { const on = it.assigned_to.includes(u); return (
                         <button type="button" key={u} onClick={() => upd(it.key, { assigned_to: on ? it.assigned_to.filter((x) => x !== u) : [...it.assigned_to, u] })}
-                          className={"rounded-full px-3 py-1.5 text-xs font-semibold " + (on ? "bg-blue-700 text-white" : "bg-slate-100 text-slate-700")}>{nameOf(u)}</button>); })}
+                          className={"rounded-full px-3 py-1.5 text-xs font-semibold " + (on ? "bg-brand-700 text-white" : "bg-slate-100 text-slate-700")}>{nameOf(u)}</button>); })}
                     </div>
                     {members.length === 0 && <p className="mt-1 text-xs text-slate-500">Adicione pessoas à equipe em Gestão → Equipes para atribuir tarefas.</p>}
                     <p className="mt-1 text-xs text-slate-500">Com responsável, só ele(s) e os gestores veem a tarefa no dia.</p>
@@ -252,6 +274,7 @@ export default function TemplateEditor() {
                     <label className="flex items-center gap-2"><input type="checkbox" checked={it.active} onChange={(e) => upd(it.key, { active: e.target.checked })} />Ativa (desmarque para pausar)</label>
                   </div>
                   <p className="text-[11px] text-slate-500">"Com problema" sempre pede uma observação explicando o que aconteceu.</p>
+                  <button type="button" className="btn btn-ghost w-full" onClick={() => setOpen(null)}><Check size={16} />Concluir edição desta tarefa</button>
                 </div>
               )}
             </div>
@@ -264,7 +287,13 @@ export default function TemplateEditor() {
           placeholder="Nova tarefa e Enter (pode colar uma lista)" />
         <button type="button" className="btn btn-ghost shrink-0" onClick={() => (quick.trim() ? addQuick() : setItems((xs) => [...xs, newItem()]))}><Plus size={16} />Adicionar</button>
       </div>
-      <div className="sticky bottom-20 mt-6 flex gap-2 sm:bottom-4">
+      {!isNew && (
+        <label className="mt-4 flex items-start gap-2 rounded-xl border border-brand-100 bg-brand-50 p-3 text-sm text-brand-900">
+          <input type="checkbox" className="mt-0.5" checked={syncToday} onChange={(e) => setSyncToday(e.target.checked)} />
+          <span><RefreshCw size={13} className="mr-1 inline" /><b>Atualizar também o checklist de hoje</b><br /><span className="text-xs text-brand-800">Tarefas pendentes recebem as mudanças, novas tarefas do dia entram e as retiradas saem. O que já foi marcado (concluída, problema, N/A) ou tem observação não muda.</span></span>
+        </label>
+      )}
+      <div className="sticky bottom-20 mt-4 flex gap-2 sm:bottom-4">
         <button className="btn btn-primary flex-1 shadow-lg" disabled={saving} onClick={() => save(false)}>{saving ? "Salvando..." : "Salvar modelo"}</button>
         {!isNew && <button className="btn btn-ghost shadow-lg" disabled={saving} onClick={() => save(true)} title="Duplicar"><Copy size={16} /></button>}
         {!isNew && <button className="btn btn-danger shadow-lg" disabled={saving} onClick={remove} title="Excluir"><Trash2 size={16} /></button>}
