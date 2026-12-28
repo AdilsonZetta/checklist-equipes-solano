@@ -1,25 +1,40 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { ChevronLeft, ChevronRight, Clock, RefreshCw } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Clock, RefreshCw } from "lucide-react";
+import { useAuth } from "../auth";
 import { supabase } from "../lib/supabase";
 import { useTeams } from "../lib/data";
-import type { Run } from "../lib/types";
+import type { ItemStatus, Run } from "../lib/types";
+import { visibleTo } from "../lib/schedule";
 import { addDays, displayStatus, fmtDate, fmtTime, pct, shiftOrder, todayStr } from "../lib/utils";
 import { Badge, Empty, PageHeader, Progress, Spinner, TeamDot } from "../components/ui";
 
+type Lite = { run_id: string; status: ItemStatus; assigned_to: string[]; priority: string };
+type View = Run & { vTotal: number; vDone: number; vIssues: number; vCritical: number; mine: number };
+
 export default function Today() {
   const today = todayStr();
+  const { session, isAdmin, leaderTeams } = useAuth();
+  const uid = session?.user.id ?? "";
   const [date, setDate] = useState(today);
   const [team, setTeam] = useState("");
+  const [onlyMine, setOnlyMine] = useState(false);
   const [runs, setRuns] = useState<Run[]>([]);
+  const [items, setItems] = useState<Lite[]>([]);
   const [loading, setLoading] = useState(true);
   const { teams } = useTeams();
+  const canManage = useCallback((teamId: string) => isAdmin || leaderTeams.includes(teamId), [isAdmin, leaderTeams]);
 
   const load = useCallback(async (generate = false) => {
     setLoading(true);
     if (generate) await supabase.rpc("chk_generate_runs", { p_from: addDays(todayStr(), -7), p_to: todayStr() });
     const { data } = await supabase.from("chk_runs").select("*").eq("run_date", date).order("due_time", { nullsFirst: false });
-    setRuns((data as Run[]) ?? []);
+    const rs = (data as Run[]) ?? [];
+    setRuns(rs);
+    if (rs.length) {
+      const { data: its } = await supabase.from("chk_run_items").select("run_id,status,assigned_to,priority").in("run_id", rs.map((r) => r.id));
+      setItems((its as Lite[]) ?? []);
+    } else setItems([]);
     setLoading(false);
   }, [date]);
 
@@ -31,15 +46,25 @@ export default function Today() {
     return () => { window.removeEventListener("focus", onFocus); clearInterval(t); };
   }, [load]);
 
-  const filtered = useMemo(() => runs.filter((r) => !team || r.team_id === team)
-    .sort((a, b) => shiftOrder(a.shift) - shiftOrder(b.shift) || (a.due_time ?? "99").localeCompare(b.due_time ?? "99")), [runs, team]);
-  const totals = filtered.reduce((acc, r) => ({ d: acc.d + r.done_items, t: acc.t + r.total_items, c: acc.c + (r.status === "concluido" ? 1 : 0) }), { d: 0, t: 0, c: 0 });
+  const views = useMemo<View[]>(() => runs.filter((r) => !team || r.team_id === team).map((r) => {
+    const all = items.filter((i) => i.run_id === r.id);
+    const mgr = canManage(r.team_id) && !onlyMine;
+    const vis = mgr ? all : all.filter((i) => visibleTo(i.assigned_to, uid));
+    return {
+      ...r, vTotal: vis.length, vDone: vis.filter((i) => i.status !== "pending").length, vIssues: vis.filter((i) => i.status === "issue").length,
+      vCritical: vis.filter((i) => i.status === "pending" && i.priority === "critica").length,
+      mine: all.filter((i) => i.assigned_to?.includes(uid) && i.status === "pending").length,
+    };
+  }).filter((r) => r.vTotal > 0)
+    .sort((a, b) => shiftOrder(a.shift) - shiftOrder(b.shift) || (a.due_time ?? "99").localeCompare(b.due_time ?? "99")), [runs, items, team, onlyMine, uid, canManage]);
+  const totals = views.reduce((acc, r) => ({ d: acc.d + r.vDone, t: acc.t + r.vTotal, c: acc.c + (r.vDone === r.vTotal ? 1 : 0), i: acc.i + r.vIssues }), { d: 0, t: 0, c: 0, i: 0 });
   const groups = useMemo(() => {
-    const m = new Map<string, Run[]>();
-    for (const r of filtered) { if (!m.has(r.shift)) m.set(r.shift, []); m.get(r.shift)!.push(r); }
+    const m = new Map<string, View[]>();
+    for (const r of views) { if (!m.has(r.shift)) m.set(r.shift, []); m.get(r.shift)!.push(r); }
     return [...m.entries()];
-  }, [filtered]);
+  }, [views]);
   const teamOf = (id: string) => teams.find((t) => t.id === id);
+  const isManagerSomewhere = isAdmin || leaderTeams.length > 0;
 
   return (
     <div>
@@ -56,21 +81,23 @@ export default function Today() {
           <option value="">Todas as equipes</option>
           {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </select>
+        {isManagerSomewhere && <label className="flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"><input type="checkbox" checked={onlyMine} onChange={(e) => setOnlyMine(e.target.checked)} />Só as minhas</label>}
       </div>
 
-      {filtered.length > 0 && (
+      {views.length > 0 && (
         <div className="card mb-4">
           <div className="mb-2 flex items-end justify-between">
             <div><div className="text-xs font-semibold uppercase text-slate-500">Progresso do dia</div>
               <div className="text-2xl font-bold">{totals.d}/{totals.t} <span className="text-base font-semibold text-slate-500">— {pct(totals.d, totals.t)}%</span></div></div>
-            <div className="text-right text-sm text-slate-600">{totals.c} de {filtered.length} checklists<br />concluídos</div>
+            <div className="text-right text-sm text-slate-600">{totals.c} de {views.length} checklists<br />finalizados</div>
           </div>
           <Progress done={totals.d} total={totals.t} />
+          {totals.i > 0 && <div className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-red-600"><AlertTriangle size={14} />{totals.i} tarefa(s) com problema hoje</div>}
         </div>
       )}
 
-      {loading ? <Spinner /> : filtered.length === 0 ? (
-        <Empty>Nenhum checklist programado para este dia{team ? " nesta equipe" : ""}.<br />Gestores criam os modelos em <b>Gestão → Modelos</b>.</Empty>
+      {loading ? <Spinner /> : views.length === 0 ? (
+        <Empty>Nenhuma tarefa programada para você neste dia{team ? " nesta equipe" : ""}.<br />Gestores criam os modelos em <b>Gestão → Modelos</b>.</Empty>
       ) : (
         <div className="space-y-5">
           {groups.map(([shift, list]) => (
@@ -80,16 +107,19 @@ export default function Today() {
                 {list.map((r) => {
                   const st = displayStatus(r); const tm = teamOf(r.team_id);
                   return (
-                    <Link key={r.id} to={"/execucao/" + r.id} className="card block transition hover:border-blue-300 active:scale-[.99]">
+                    <Link key={r.id} to={"/execucao/" + r.id + (onlyMine ? "?minhas=1" : "")} className="card block transition hover:border-blue-300 active:scale-[.99]">
                       <div className="mb-1 flex items-start justify-between gap-2">
                         <div className="font-semibold text-slate-900">{r.title}</div><Badge status={st} />
                       </div>
                       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
                         {tm && <span className="flex items-center gap-1.5"><TeamDot color={tm.color} />{tm.name}</span>}
                         {r.due_time && <span className="flex items-center gap-1"><Clock size={12} />até {fmtTime(r.due_time)}</span>}
+                        {r.mine > 0 && <span className="font-semibold text-blue-700">{r.mine} atribuída(s) a você</span>}
+                        {r.vCritical > 0 && <span className="font-semibold text-red-600">⚠ {r.vCritical} crítica(s) pendente(s)</span>}
+                        {r.vIssues > 0 && <span className="flex items-center gap-1 font-semibold text-red-600"><AlertTriangle size={12} />{r.vIssues} com problema</span>}
                       </div>
-                      <div className="flex items-center gap-3"><Progress done={r.done_items} total={r.total_items} className="flex-1" />
-                        <span className="text-xs font-semibold text-slate-600">{r.done_items}/{r.total_items} — {pct(r.done_items, r.total_items)}%</span></div>
+                      <div className="flex items-center gap-3"><Progress done={r.vDone} total={r.vTotal} className="flex-1" />
+                        <span className="text-xs font-semibold text-slate-600">{r.vDone}/{r.vTotal} — {pct(r.vDone, r.vTotal)}%</span></div>
                     </Link>
                   );
                 })}

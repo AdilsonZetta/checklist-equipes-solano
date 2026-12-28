@@ -1,4 +1,5 @@
-import type { Recurrence, Run, Template } from "./types";
+import type { ItemRecurrence, ItemStatus, Priority, Recurrence, Run, ScheduleRule } from "./types";
+import { dayOfWeek } from "./schedule";
 
 const TZ = "America/Sao_Paulo";
 
@@ -13,9 +14,10 @@ export function addDays(d: string, n: number): string {
   dt.setUTCDate(dt.getUTCDate() + n);
   return dt.toISOString().slice(0, 10);
 }
-export function dow(d: string): number { return new Date(d + "T12:00:00Z").getUTCDay(); }
+export const dow = dayOfWeek;
 export const WEEKDAYS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 export const WEEKDAYS_FULL = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+export const MONTHS = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 
 export function fmtDate(d: string, opts: Intl.DateTimeFormatOptions = { weekday: "short", day: "2-digit", month: "2-digit" }) {
   return new Date(d + "T12:00:00Z").toLocaleDateString("pt-BR", { ...opts, timeZone: "UTC" });
@@ -31,30 +33,45 @@ export const RECURRENCE_LABEL: Record<Recurrence, string> = {
   weekdays: "Dias úteis (Seg–Sex)",
   weekly_days: "Dias específicos da semana",
   weekly: "Semanal",
-  monthly: "Mensal",
+  biweekly: "Quinzenal (a cada 2 semanas)",
+  monthly: "Mensal (dia do mês)",
+  yearly: "Anual (dia e mês)",
+  once: "Única / avulsa (data específica)",
 };
-export function recurrenceText(t: Pick<Template, "recurrence" | "weekdays" | "month_day">) {
-  if (t.recurrence === "weekly_days") return t.weekdays.length ? t.weekdays.slice().sort().map((d) => WEEKDAYS[d]).join(", ") : "Nenhum dia";
-  if (t.recurrence === "weekly") return "Semanal · " + (t.weekdays.length ? WEEKDAYS_FULL[t.weekdays[0]] : "—");
-  if (t.recurrence === "monthly") return "Mensal · dia " + (t.month_day ?? 1);
-  return RECURRENCE_LABEL[t.recurrence];
-}
-export function isDue(t: Pick<Template, "recurrence" | "weekdays" | "month_day" | "start_date" | "active">, d: string): boolean {
-  if (!t.active || d < t.start_date) return false;
-  const w = dow(d);
+export const ITEM_RECURRENCE_LABEL: Record<ItemRecurrence, string> = { inherit: "Igual ao checklist", ...RECURRENCE_LABEL };
+
+export function recurrenceText(t: ScheduleRule<ItemRecurrence>): string {
+  const wd = t.weekdays ?? [];
   switch (t.recurrence) {
-    case "daily": return true;
-    case "weekdays": return w >= 1 && w <= 5;
-    case "weekly_days":
-    case "weekly": return t.weekdays.includes(w);
-    case "monthly": {
-      const day = Number(d.slice(8, 10));
-      const dt = new Date(d + "T12:00:00Z");
-      const last = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
-      return day === Math.min(t.month_day ?? 1, last);
-    }
+    case "inherit": return "Igual ao checklist";
+    case "weekly_days": return wd.length ? wd.slice().sort().map((d) => WEEKDAYS[d]).join(", ") : "Nenhum dia";
+    case "weekly": return "Semanal · " + (wd.length ? wd.slice().sort().map((d) => WEEKDAYS_FULL[d]).join(", ") : "—");
+    case "biweekly": return "Quinzenal · " + (wd.length ? wd.slice().sort().map((d) => WEEKDAYS_FULL[d]).join(", ") : "—");
+    case "monthly": return "Mensal · dia " + (t.month_day ?? 1);
+    case "yearly": return "Anual · " + String(t.month_day ?? 1).padStart(2, "0") + " de " + MONTHS[(t.year_month ?? 1) - 1];
+    case "once": return "Única · " + (t.once_date ? fmtDate(t.once_date, { day: "2-digit", month: "2-digit", year: "numeric" }) : "—");
+    default: return RECURRENCE_LABEL[t.recurrence];
   }
 }
+/** Recorrência que não é "todo dia" — destaque visual na agenda. */
+export function isSpecialRecurrence(r: ItemRecurrence) { return r === "biweekly" || r === "monthly" || r === "yearly" || r === "once"; }
+
+export const PRIORITY_LABEL: Record<Priority, string> = { baixa: "Baixa", media: "Média", alta: "Alta", critica: "Crítica" };
+export const PRIORITY_STYLE: Record<Priority, string> = {
+  baixa: "bg-slate-100 text-slate-600",
+  media: "bg-sky-100 text-sky-800",
+  alta: "bg-orange-100 text-orange-800",
+  critica: "bg-red-600 text-white",
+};
+export const PRIORITY_ORDER: Record<Priority, number> = { critica: 0, alta: 1, media: 2, baixa: 3 };
+
+export const ITEM_STATUS_LABEL: Record<ItemStatus, string> = { pending: "Pendente", done: "Concluída", issue: "Com problema", na: "N/A" };
+export const ITEM_STATUS_STYLE: Record<ItemStatus, string> = {
+  pending: "bg-slate-100 text-slate-700",
+  done: "bg-emerald-100 text-emerald-800",
+  issue: "bg-red-100 text-red-700",
+  na: "bg-slate-200 text-slate-600",
+};
 
 export type DisplayStatus = "Pendente" | "Em andamento" | "Concluído" | "Atrasado";
 export function displayStatus(r: Pick<Run, "status" | "run_date" | "due_time">): DisplayStatus {
@@ -63,6 +80,13 @@ export function displayStatus(r: Pick<Run, "status" | "run_date" | "due_time">):
   if (r.run_date < today) return "Atrasado";
   if (r.run_date === today && r.due_time && nowTimeStr() > r.due_time.slice(0, 5)) return "Atrasado";
   return r.status === "em_andamento" ? "Em andamento" : "Pendente";
+}
+/** Tarefa pendente cujo horário limite próprio já passou. */
+export function itemLate(runDate: string, status: ItemStatus, due: string | null): boolean {
+  if (status !== "pending") return false;
+  const today = todayStr();
+  if (runDate < today) return true;
+  return runDate === today && !!due && nowTimeStr() > due.slice(0, 5);
 }
 export const STATUS_STYLE: Record<DisplayStatus, string> = {
   "Pendente": "bg-slate-100 text-slate-700",
@@ -74,3 +98,10 @@ export function pct(done: number, total: number) { return total ? Math.round((do
 
 export const SHIFTS = ["Abertura", "Manhã", "Tarde", "Noite", "Fechamento", "Geral"];
 export function shiftOrder(s: string) { const i = SHIFTS.indexOf(s); return i === -1 ? 99 : i; }
+
+export function downloadCsv(name: string, rows: string[][]) {
+  const csv = rows.map((r) => r.map((c) => '"' + String(c ?? "").replace(/"/g, '""') + '"').join(";")).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
+  a.download = name; a.click();
+}

@@ -233,7 +233,7 @@ function TemplatesTab() {
                 {tm && <span className="flex items-center gap-1.5"><TeamDot color={tm.color} />{tm.name}</span>}
                 <span>{t.shift}{t.due_time ? " · até " + fmtTime(t.due_time) : ""}</span>
                 <span>{recurrenceText(t)}</span>
-                <span>{t.chk_template_items?.[0]?.count ?? 0} itens</span>
+                <span>{t.chk_template_items?.[0]?.count ?? 0} tarefas</span>
               </div>
             </Link>); })}
         </div>

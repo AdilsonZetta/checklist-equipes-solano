@@ -32,3 +32,11 @@ npm ci
 npm run dev
 npm run build
 ```
+
+## Configurações por tarefa (v1.1)
+
+- **Recorrência** no checklist e, opcionalmente, em cada tarefa (`Igual ao checklist` por padrão): diária, dias úteis, dias específicos, semanal, quinzenal, mensal (dia do mês), anual (dia + mês) e única (data específica). O checklist do dia só traz as tarefas programadas para aquela data — e não é criado se nenhuma cair no dia.
+- **Responsável**: equipe toda (padrão) ou pessoas específicas. Colaboradores veem só as tarefas da equipe sem responsável ou atribuídas a eles; gestores veem tudo com filtro por responsável.
+- **Prioridade** (baixa, média, alta, crítica), **horário limite próprio**, **instruções** ("Como fazer"), **ativa/pausada**.
+- **Status de execução**: Concluída, Com problema (exige observação), N/A, Pendente. Painel com contador e lista de **não conformidades**; Histórico com filtro "Com problema" e CSV por tarefa.
+- Motor de recorrência em `src/lib/schedule.ts` (testes: `npm test`) espelha `chk_private.task_is_due` / `item_is_due` (migração `20261228170000_chk_task_settings.sql`).

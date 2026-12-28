@@ -1,20 +1,31 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowLeft, ArrowUp, Copy, Plus, Trash2, Wand2 } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, CalendarClock, Clock, Copy, Pause, Plus, Settings2, Trash2, User, Wand2 } from "lucide-react";
 import { useAuth } from "../auth";
 import { errMsg, supabase } from "../lib/supabase";
-import { useTeams } from "../lib/data";
-import type { Recurrence, Template, TemplateItem } from "../lib/types";
-import { RECURRENCE_LABEL, SHIFTS, WEEKDAYS, todayStr } from "../lib/utils";
-import { ErrorBox, PageHeader, Spinner } from "../components/ui";
+import { useProfiles, useTeams } from "../lib/data";
+import type { ItemRecurrence, Priority, Recurrence, ScheduleRule, Template, TemplateItem } from "../lib/types";
+import { PRIORITY_LABEL, PRIORITY_STYLE, SHIFTS, fmtDate, fmtTime, isSpecialRecurrence, recurrenceText, todayStr } from "../lib/utils";
+import { nextOccurrence, ruleError, type TemplateLike } from "../lib/schedule";
+import { Chip, ErrorBox, PageHeader, PriorityBadge, Spinner } from "../components/ui";
+import { RecurrencePicker } from "../components/RecurrencePicker";
 
-type ItemDraft = { id?: string; title: string; description: string; required: boolean; requires_note: boolean };
+type ItemDraft = ScheduleRule<ItemRecurrence> & {
+  key: string; id?: string; title: string; description: string; required: boolean; requires_note: boolean;
+  start_date: string | null; assigned_to: string[]; priority: Priority; due_time: string | null; instructions: string; active: boolean;
+};
+let seq = 0;
+const newItem = (title = "", p: Partial<ItemDraft> = {}): ItemDraft => ({
+  key: "n" + ++seq, title, description: "", required: true, requires_note: false, recurrence: "inherit", weekdays: [], month_day: null,
+  year_month: null, once_date: null, start_date: null, assigned_to: [], priority: "media", due_time: null, instructions: "", active: true, ...p,
+});
 const PRESETS: { name: string; shift: string; due: string; items: string[] }[] = [
   { name: "Abertura da loja", shift: "Abertura", due: "09:00", items: ["Desativar alarme e conferir portas", "Ligar luzes, ar-condicionado e equipamentos", "Conferir fundo de caixa", "Verificar limpeza do salão e banheiros", "Conferir estoque de itens críticos", "Abrir sistema / PDV"] },
-  { name: "Fechamento", shift: "Fechamento", due: "22:00", items: ["Fechar e conferir caixa", "Recolher lixo e limpar área de trabalho", "Desligar equipamentos e luzes", "Guardar produtos perecíveis", "Trancar portas e ativar alarme"] },
+  { name: "Fechamento", shift: "Fechamento", due: "22:00", items: ["Fechar caixa e conferir valores", "Desligar equipamentos e luzes", "Guardar produtos perecíveis", "Trancar portas e ativar alarme"] },
   { name: "Limpeza diária", shift: "Manhã", due: "11:00", items: ["Varrer e passar pano no piso", "Higienizar banheiros", "Repor papel, sabonete e álcool em gel", "Limpar vidros e balcões", "Esvaziar lixeiras"] },
   { name: "Segurança semanal", shift: "Geral", due: "", items: ["Testar extintores (validade e lacre)", "Verificar saídas de emergência desobstruídas", "Testar iluminação de emergência", "Conferir câmeras de segurança"] },
 ];
+const PRIORITIES: Priority[] = ["baixa", "media", "alta", "critica"];
 
 export default function TemplateEditor() {
   const { id } = useParams();
@@ -23,14 +34,19 @@ export default function TemplateEditor() {
   const nav = useNavigate();
   const { isAdmin, leaderTeams } = useAuth();
   const { teams } = useTeams();
+  const { nameOf } = useProfiles();
   const manageable = teams.filter((t) => isAdmin || leaderTeams.includes(t.id));
-  const [t, setT] = useState<Partial<Template>>({ recurrence: "daily", weekdays: [], shift: "Abertura", active: true, team_id: sp.get("equipe") ?? "", start_date: todayStr() });
+  const [t, setT] = useState<Partial<Template>>({ recurrence: "daily", weekdays: [], month_day: null, year_month: null, once_date: null, shift: "Abertura", active: true, team_id: sp.get("equipe") ?? "", start_date: todayStr(), end_date: null });
   const [items, setItems] = useState<ItemDraft[]>([]);
   const [origIds, setOrigIds] = useState<string[]>([]);
+  const [open, setOpen] = useState<string | null>(null);
+  const [quick, setQuick] = useState("");
+  const [members, setMembers] = useState<string[]>([]);
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [customShift, setCustomShift] = useState(false);
+  const today = todayStr();
 
   useEffect(() => {
     if (isNew) return;
@@ -41,22 +57,33 @@ export default function TemplateEditor() {
       ]);
       if (tp) { setT(tp as Template); setCustomShift(!SHIFTS.includes((tp as Template).shift)); }
       const list = (its as TemplateItem[]) ?? [];
-      setItems(list.map((i) => ({ id: i.id, title: i.title, description: i.description ?? "", required: i.required, requires_note: i.requires_note })));
+      setItems(list.map((i) => ({ ...i, key: i.id, description: i.description ?? "", instructions: i.instructions ?? "", weekdays: i.weekdays ?? [], assigned_to: i.assigned_to ?? [] })));
       setOrigIds(list.map((i) => i.id));
       setLoading(false);
     })();
   }, [id, isNew]);
   useEffect(() => { if (isNew && !t.team_id && manageable.length) setT((x) => ({ ...x, team_id: manageable[0].id })); }, [manageable, isNew, t.team_id]);
+  useEffect(() => {
+    if (!t.team_id) return;
+    supabase.from("chk_team_members").select("user_id").eq("team_id", t.team_id).then(({ data }) => setMembers((data ?? []).map((m) => m.user_id as string)));
+  }, [t.team_id]);
 
-  const upd = (i: number, p: Partial<ItemDraft>) => setItems((xs) => xs.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  const tplLike: TemplateLike = useMemo(() => ({
+    recurrence: (t.recurrence ?? "daily") as Recurrence, weekdays: t.weekdays ?? [], month_day: t.month_day ?? null, year_month: t.year_month ?? null,
+    once_date: t.once_date ?? null, start_date: t.start_date || today, end_date: t.end_date ?? null, active: true,
+  }), [t, today]);
+  const dueToday = items.filter((i) => i.title.trim() && nextOccurrence(tplLike, i, today, 1) === today).length;
+
+  const upd = (key: string, p: Partial<ItemDraft>) => setItems((xs) => xs.map((x) => (x.key === key ? { ...x, ...p } : x)));
   const move = (i: number, d: number) => setItems((xs) => { const ys = [...xs]; const j = i + d; if (j < 0 || j >= ys.length) return xs; [ys[i], ys[j]] = [ys[j], ys[i]]; return ys; });
-  const toggleDay = (d: number) => setT((x) => {
-    if (x.recurrence === "weekly") return { ...x, weekdays: [d] };
-    const w = x.weekdays ?? []; return { ...x, weekdays: w.includes(d) ? w.filter((y) => y !== d) : [...w, d].sort() };
-  });
+  function addQuick() {
+    const titles = quick.split("\n").map((s) => s.trim()).filter(Boolean);
+    if (!titles.length) return;
+    setItems((xs) => [...xs, ...titles.map((x) => newItem(x))]); setQuick("");
+  }
   function applyPreset(p: typeof PRESETS[number]) {
     setT((x) => ({ ...x, title: x.title || p.name, shift: p.shift, due_time: p.due || null, ...(p.name.includes("semanal") ? { recurrence: "weekly" as Recurrence, weekdays: [1] } : {}) }));
-    setItems((xs) => [...xs, ...p.items.map((title) => ({ title, description: "", required: true, requires_note: /caixa/i.test(title) }))]);
+    setItems((xs) => [...xs, ...p.items.map((title) => newItem(title, { requires_note: /caixa/i.test(title) }))]);
   }
 
   async function save(duplicate = false) {
@@ -64,14 +91,19 @@ export default function TemplateEditor() {
     const clean = items.filter((i) => i.title.trim());
     if (!t.title?.trim()) return setErr("Informe o nome do checklist.");
     if (!t.team_id) return setErr("Selecione a equipe.");
-    if (!clean.length) return setErr("Adicione pelo menos um item.");
-    if ((t.recurrence === "weekly_days" || t.recurrence === "weekly") && !(t.weekdays ?? []).length) return setErr("Selecione o(s) dia(s) da semana.");
+    if (!clean.length) return setErr("Adicione pelo menos uma tarefa.");
+    const tErr = ruleError(tplLike); if (tErr) return setErr("Recorrência do checklist: " + tErr + ".");
+    if (t.end_date && t.end_date < (t.start_date || today)) return setErr("A data de término precisa ser depois do início.");
+    for (const [n, i] of clean.entries()) { const e = ruleError(i); if (e) { setOpen(i.key); return setErr("Tarefa " + (n + 1) + " (" + i.title.trim() + "): " + e + "."); } }
     setSaving(true);
     try {
+      const rec = tplLike.recurrence;
       const payload = {
         team_id: t.team_id, title: (duplicate ? t.title + " (cópia)" : t.title).trim(), description: t.description || null, shift: t.shift?.trim() || "Geral",
-        due_time: t.due_time || null, recurrence: t.recurrence ?? "daily", weekdays: t.recurrence === "weekly_days" || t.recurrence === "weekly" ? t.weekdays ?? [] : [],
-        month_day: t.recurrence === "monthly" ? t.month_day ?? 1 : null, start_date: t.start_date || todayStr(), active: t.active ?? true,
+        due_time: t.due_time || null, recurrence: rec,
+        weekdays: rec === "weekly_days" || rec === "weekly" || rec === "biweekly" ? tplLike.weekdays : [],
+        month_day: rec === "monthly" || rec === "yearly" ? tplLike.month_day ?? 1 : null, year_month: rec === "yearly" ? tplLike.year_month ?? 1 : null,
+        once_date: rec === "once" ? tplLike.once_date : null, start_date: t.start_date || today, end_date: t.end_date || null, active: t.active ?? true,
       };
       let tid = isNew || duplicate ? null : id!;
       if (tid) {
@@ -79,18 +111,28 @@ export default function TemplateEditor() {
       } else {
         const { data, error } = await supabase.from("chk_templates").insert(payload).select("id").single(); if (error) throw error; tid = data.id as string;
       }
+      const row = (i: ItemDraft, pos: number) => {
+        const r = i.recurrence;
+        return {
+          position: pos + 1, title: i.title.trim(), description: i.description.trim() || null, required: i.required, requires_note: i.requires_note,
+          recurrence: r, weekdays: r === "weekly_days" || r === "weekly" || r === "biweekly" ? i.weekdays : [],
+          month_day: r === "monthly" || r === "yearly" ? i.month_day ?? 1 : null, year_month: r === "yearly" ? i.year_month ?? 1 : null,
+          once_date: r === "once" ? i.once_date : null, start_date: r === "inherit" || r === "once" ? null : i.start_date || null,
+          assigned_to: i.assigned_to.filter((u) => members.includes(u)), priority: i.priority, due_time: i.due_time || null,
+          instructions: i.instructions.trim() || null, active: i.active,
+        };
+      };
       if (!duplicate && !isNew) {
         const keep = clean.filter((i) => i.id).map((i) => i.id!);
         const removed = origIds.filter((x) => !keep.includes(x));
         if (removed.length) { const { error } = await supabase.from("chk_template_items").delete().in("id", removed); if (error) throw error; }
         for (const [pos, i] of clean.entries()) {
           if (!i.id) continue;
-          const { error } = await supabase.from("chk_template_items").update({ position: pos + 1, title: i.title.trim(), description: i.description || null, required: i.required, requires_note: i.requires_note }).eq("id", i.id);
+          const { error } = await supabase.from("chk_template_items").update(row(i, pos)).eq("id", i.id);
           if (error) throw error;
         }
       }
-      const toInsert = clean.map((i, pos) => ({ ...i, pos })).filter((i) => duplicate || isNew || !i.id)
-        .map((i) => ({ template_id: tid, position: i.pos + 1, title: i.title.trim(), description: i.description || null, required: i.required, requires_note: i.requires_note }));
+      const toInsert = clean.map((i, pos) => ({ i, pos })).filter(({ i }) => duplicate || isNew || !i.id).map(({ i, pos }) => ({ template_id: tid, ...row(i, pos) }));
       if (toInsert.length) { const { error } = await supabase.from("chk_template_items").insert(toInsert); if (error) throw error; }
       nav("/gestao?aba=modelos");
     } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
@@ -105,7 +147,7 @@ export default function TemplateEditor() {
   return (
     <div className="mx-auto max-w-2xl">
       <Link to="/gestao?aba=modelos" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-600"><ArrowLeft size={16} />Modelos</Link>
-      <PageHeader title={isNew ? "Novo modelo de checklist" : "Editar modelo"} subtitle={isNew ? undefined : "Alterações valem para os próximos checklists gerados (os de hoje já gerados não mudam)."} />
+      <PageHeader title={isNew ? "Novo modelo de checklist" : "Editar modelo"} subtitle={isNew ? undefined : "Alterações valem para os próximos checklists gerados (os já gerados não mudam)."} />
       <ErrorBox msg={err} />
       <div className="card mb-4 space-y-3">
         <div><label className="label">Nome do checklist</label><input className="input" value={t.title ?? ""} onChange={(e) => setT({ ...t, title: e.target.value })} placeholder="Ex.: Abertura da loja" /></div>
@@ -121,23 +163,21 @@ export default function TemplateEditor() {
           </div>
           {customShift && <input className="input mt-2" placeholder="Nome do turno" value={t.shift ?? ""} onChange={(e) => setT({ ...t, shift: e.target.value })} />}
         </div>
-        <div><label className="label">Recorrência</label>
-          <select className="input" value={t.recurrence} onChange={(e) => { const r = e.target.value as Recurrence; setT({ ...t, recurrence: r, weekdays: r === "weekly" ? (t.weekdays ?? []).slice(0, 1) : t.weekdays }); }}>
-            {(Object.keys(RECURRENCE_LABEL) as Recurrence[]).map((r) => <option key={r} value={r}>{RECURRENCE_LABEL[r]}</option>)}
-          </select>
+        <div><label className="label">Recorrência padrão das tarefas</label>
+          <RecurrencePicker value={tplLike} onChange={(v) => setT({ ...t, ...v })} />
         </div>
-        {(t.recurrence === "weekly_days" || t.recurrence === "weekly") && (
-          <div><label className="label">{t.recurrence === "weekly" ? "Dia da semana" : "Dias da semana"}</label>
-            <div className="flex gap-1">{WEEKDAYS.map((d, i) => <button type="button" key={d} onClick={() => toggleDay(i)} className={"flex-1 rounded-lg py-2 text-xs font-semibold " + ((t.weekdays ?? []).includes(i) ? "bg-blue-700 text-white" : "bg-slate-100 text-slate-700")}>{d}</button>)}</div></div>
-        )}
-        {t.recurrence === "monthly" && <div><label className="label">Dia do mês</label><input type="number" min={1} max={31} className="input" value={t.month_day ?? 1} onChange={(e) => setT({ ...t, month_day: Math.min(31, Math.max(1, Number(e.target.value) || 1)) })} /><p className="mt-1 text-xs text-slate-500">Em meses mais curtos, usa o último dia do mês.</p></div>}
-        <div className="grid grid-cols-2 gap-3">
-          <div><label className="label">Começa em</label><input type="date" className="input" value={t.start_date ?? todayStr()} onChange={(e) => setT({ ...t, start_date: e.target.value })} /></div>
+        <div className="grid grid-cols-3 gap-3">
+          <div><label className="label">Começa em</label><input type="date" className="input" value={t.start_date ?? today} onChange={(e) => setT({ ...t, start_date: e.target.value })} /></div>
+          <div><label className="label">Termina em</label><input type="date" className="input" value={t.end_date ?? ""} min={t.start_date ?? today} onChange={(e) => setT({ ...t, end_date: e.target.value || null })} /></div>
           <label className="flex items-end gap-2 pb-2.5 text-sm"><input type="checkbox" checked={t.active ?? true} onChange={(e) => setT({ ...t, active: e.target.checked })} />Ativo</label>
         </div>
       </div>
 
-      <div className="mb-2 flex items-center justify-between"><h2 className="font-bold">Itens ({items.length})</h2></div>
+      <div className="mb-2 flex items-end justify-between gap-2">
+        <h2 className="font-bold">Tarefas ({items.length})</h2>
+        {items.length > 0 && <span className="text-xs text-slate-500">{dueToday} tarefa(s) caem hoje</span>}
+      </div>
+      <p className="mb-3 text-xs text-slate-500">Cada tarefa segue a recorrência do checklist, mas pode ter a sua própria (semanal, anual, única...), responsável, prioridade e horário em <b>Configurações</b>. No dia, cada pessoa vê só as tarefas programadas para aquela data.</p>
       {isNew && items.length === 0 && (
         <div className="card mb-3">
           <div className="mb-2 flex items-center gap-2 text-sm font-semibold"><Wand2 size={16} className="text-blue-700" />Começar com uma sugestão</div>
@@ -145,28 +185,85 @@ export default function TemplateEditor() {
         </div>
       )}
       <div className="space-y-2">
-        {items.map((it, i) => (
-          <div key={i} className="card p-3">
-            <div className="flex items-start gap-2">
-              <span className="mt-2.5 w-5 shrink-0 text-right text-xs font-bold text-slate-400">{i + 1}</span>
-              <div className="flex-1 space-y-2">
-                <input className="input" value={it.title} onChange={(e) => upd(i, { title: e.target.value })} placeholder="O que deve ser feito" />
-                <input className="input text-xs" value={it.description} onChange={(e) => upd(i, { description: e.target.value })} placeholder="Detalhe / como fazer (opcional)" />
-                <div className="flex flex-wrap gap-4 text-xs">
-                  <label className="flex items-center gap-1.5"><input type="checkbox" checked={it.required} onChange={(e) => upd(i, { required: e.target.checked })} />Obrigatório</label>
-                  <label className="flex items-center gap-1.5"><input type="checkbox" checked={it.requires_note} onChange={(e) => upd(i, { requires_note: e.target.checked })} />Exige observação</label>
+        {items.map((it, i) => {
+          const isOpen = open === it.key;
+          const next = it.recurrence !== "inherit" && isSpecialRecurrence(it.recurrence) ? nextOccurrence(tplLike, { ...it, active: true }, today) : null;
+          return (
+            <div key={it.key} className={"card p-3 " + (it.active ? "" : "opacity-70") + (isOpen ? " border-blue-300 ring-2 ring-blue-50" : "")}>
+              <div className="flex items-start gap-2">
+                <span className="mt-2.5 w-5 shrink-0 text-right text-xs font-bold text-slate-400">{i + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <input className="input" value={it.title} onChange={(e) => upd(it.key, { title: e.target.value })} placeholder="O que deve ser feito" />
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                    <Chip className={it.recurrence === "inherit" ? "" : "bg-violet-100 text-violet-800"}><CalendarClock size={11} />{it.recurrence === "inherit" ? recurrenceText(tplLike) : recurrenceText(it)}</Chip>
+                    <PriorityBadge p={it.priority} hideMedia />
+                    {it.assigned_to.length > 0 && <Chip className="bg-blue-50 text-blue-800"><User size={11} />{it.assigned_to.map((u) => nameOf(u).split(" ")[0]).join(", ")}</Chip>}
+                    {it.due_time && <Chip><Clock size={11} />até {fmtTime(it.due_time)}</Chip>}
+                    {!it.required && <Chip>Opcional</Chip>}
+                    {it.requires_note && <Chip>Exige obs.</Chip>}
+                    {!it.active && <Chip className="bg-amber-100 text-amber-800"><Pause size={11} />Pausada</Chip>}
+                    {next && <Chip className="bg-emerald-50 text-emerald-800">Próxima: {fmtDate(next, { day: "2-digit", month: "2-digit", year: "numeric" })}</Chip>}
+                  </div>
+                </div>
+                <div className="flex shrink-0 flex-col">
+                  <button type="button" className={"rounded p-1 " + (isOpen ? "bg-blue-100 text-blue-700" : "text-slate-500 hover:bg-slate-100")} onClick={() => setOpen(isOpen ? null : it.key)} aria-label="Configurações da tarefa" title="Configurações da tarefa"><Settings2 size={16} /></button>
+                  <button type="button" className="rounded p-1 text-slate-500 hover:bg-slate-100" onClick={() => move(i, -1)} aria-label="Subir"><ArrowUp size={16} /></button>
+                  <button type="button" className="rounded p-1 text-slate-500 hover:bg-slate-100" onClick={() => move(i, 1)} aria-label="Descer"><ArrowDown size={16} /></button>
+                  <button type="button" className="rounded p-1 text-red-500 hover:bg-red-50" onClick={() => setItems((xs) => xs.filter((x) => x.key !== it.key))} aria-label="Remover"><Trash2 size={16} /></button>
                 </div>
               </div>
-              <div className="flex flex-col">
-                <button type="button" className="rounded p-1 text-slate-500 hover:bg-slate-100" onClick={() => move(i, -1)} aria-label="Subir"><ArrowUp size={16} /></button>
-                <button type="button" className="rounded p-1 text-slate-500 hover:bg-slate-100" onClick={() => move(i, 1)} aria-label="Descer"><ArrowDown size={16} /></button>
-                <button type="button" className="rounded p-1 text-red-500 hover:bg-red-50" onClick={() => setItems((xs) => xs.filter((_, j) => j !== i))} aria-label="Remover"><Trash2 size={16} /></button>
-              </div>
+              {isOpen && (
+                <div className="mt-3 space-y-4 border-t border-slate-100 pt-3">
+                  <div className="text-xs font-bold uppercase tracking-wide text-blue-700">Configurações avançadas da tarefa</div>
+                  <div><label className="label">Quando aparece</label>
+                    <RecurrencePicker allowInherit value={it} inheritHint={recurrenceText(tplLike)} onChange={(v) => upd(it.key, v)} />
+                    {it.recurrence !== "inherit" && it.recurrence !== "once" && (
+                      <div className="mt-2 flex items-center gap-2 text-sm">A partir de
+                        <input type="date" className="input flex-1" value={it.start_date ?? ""} onChange={(e) => upd(it.key, { start_date: e.target.value || null })} />
+                        <span className="text-xs text-slate-400">(vazio = início do checklist)</span></div>
+                    )}
+                  </div>
+                  <div><label className="label">Responsável</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button type="button" onClick={() => upd(it.key, { assigned_to: [] })} className={"rounded-full px-3 py-1.5 text-xs font-semibold " + (it.assigned_to.length === 0 ? "bg-blue-700 text-white" : "bg-slate-100 text-slate-700")}>Equipe toda</button>
+                      {members.map((u) => { const on = it.assigned_to.includes(u); return (
+                        <button type="button" key={u} onClick={() => upd(it.key, { assigned_to: on ? it.assigned_to.filter((x) => x !== u) : [...it.assigned_to, u] })}
+                          className={"rounded-full px-3 py-1.5 text-xs font-semibold " + (on ? "bg-blue-700 text-white" : "bg-slate-100 text-slate-700")}>{nameOf(u)}</button>); })}
+                    </div>
+                    {members.length === 0 && <p className="mt-1 text-xs text-slate-500">Adicione pessoas à equipe em Gestão → Equipes para atribuir tarefas.</p>}
+                    <p className="mt-1 text-xs text-slate-500">Com responsável, só ele(s) e os gestores veem a tarefa no dia.</p>
+                  </div>
+                  <div><label className="label">Prioridade</label>
+                    <div className="grid grid-cols-4 gap-1">{PRIORITIES.map((p) => (
+                      <button type="button" key={p} onClick={() => upd(it.key, { priority: p })}
+                        className={"rounded-lg py-2 text-xs font-bold " + (it.priority === p ? PRIORITY_STYLE[p] + " ring-2 ring-offset-1 ring-slate-400" : "bg-slate-50 text-slate-500")}>{PRIORITY_LABEL[p]}</button>
+                    ))}</div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div><label className="label">Horário limite próprio</label><input type="time" className="input" value={it.due_time?.slice(0, 5) ?? ""} onChange={(e) => upd(it.key, { due_time: e.target.value || null })} />
+                      <p className="mt-1 text-[11px] text-slate-500">Vazio = prazo do checklist{t.due_time ? " (" + fmtTime(t.due_time) + ")" : ""}.</p></div>
+                    <div><label className="label">Detalhe curto</label><input className="input" value={it.description} onChange={(e) => upd(it.key, { description: e.target.value })} placeholder="Ex.: usar produto X" /></div>
+                  </div>
+                  <div><label className="label">Instruções / ajuda (passo a passo)</label>
+                    <textarea className="input" rows={3} maxLength={4000} value={it.instructions} onChange={(e) => upd(it.key, { instructions: e.target.value })} placeholder="Explique como executar. Aparece em um botão 'Como fazer' na hora de ticar." /></div>
+                  <div className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-3">
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={it.required} onChange={(e) => upd(it.key, { required: e.target.checked })} />Obrigatória</label>
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={it.requires_note} onChange={(e) => upd(it.key, { requires_note: e.target.checked })} />Exige observação ao concluir</label>
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={it.active} onChange={(e) => upd(it.key, { active: e.target.checked })} />Ativa (desmarque para pausar)</label>
+                  </div>
+                  <p className="text-[11px] text-slate-500">"Com problema" sempre pede uma observação explicando o que aconteceu.</p>
+                </div>
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
-      <button type="button" className="btn btn-ghost mt-2 w-full" onClick={() => setItems((xs) => [...xs, { title: "", description: "", required: true, requires_note: false }])}><Plus size={16} />Adicionar item</button>
+      <div className="mt-2 flex gap-2">
+        <input className="input" value={quick} onChange={(e) => setQuick(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addQuick(); } }}
+          onPaste={(e) => { const txt = e.clipboardData.getData("text"); if (txt.includes("\n")) { e.preventDefault(); setItems((xs) => [...xs, ...txt.split("\n").map((s) => s.trim()).filter(Boolean).map((x) => newItem(x))]); } }}
+          placeholder="Nova tarefa e Enter (pode colar uma lista)" />
+        <button type="button" className="btn btn-ghost shrink-0" onClick={() => (quick.trim() ? addQuick() : setItems((xs) => [...xs, newItem()]))}><Plus size={16} />Adicionar</button>
+      </div>
       <div className="sticky bottom-20 mt-6 flex gap-2 sm:bottom-4">
         <button className="btn btn-primary flex-1 shadow-lg" disabled={saving} onClick={() => save(false)}>{saving ? "Salvando..." : "Salvar modelo"}</button>
         {!isNew && <button className="btn btn-ghost shadow-lg" disabled={saving} onClick={() => save(true)} title="Duplicar"><Copy size={16} /></button>}

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { STATUS_STYLE, type DisplayStatus } from "../lib/utils";
+import { ITEM_STATUS_LABEL, ITEM_STATUS_STYLE, PRIORITY_LABEL, PRIORITY_STYLE, STATUS_STYLE, type DisplayStatus } from "../lib/utils";
+import type { ItemStatus, Priority } from "../lib/types";
 import { X } from "lucide-react";
 
 export function Badge({ status }: { status: DisplayStatus }) {
@@ -60,4 +61,17 @@ export function TeamDot({ color }: { color: string }) {
 
 export function Spinner() {
   return <div className="flex justify-center py-10"><div className="h-8 w-8 animate-spin rounded-full border-4 border-blue-200 border-t-blue-700" /></div>;
+}
+
+export function PriorityBadge({ p, hideMedia = false }: { p: Priority; hideMedia?: boolean }) {
+  if (hideMedia && p === "media") return null;
+  return <span className={"inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold " + PRIORITY_STYLE[p]}>{p === "critica" ? "⚠ " : ""}{PRIORITY_LABEL[p]}</span>;
+}
+
+export function ItemStatusBadge({ s }: { s: ItemStatus }) {
+  return <span className={"inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold " + ITEM_STATUS_STYLE[s]}>{ITEM_STATUS_LABEL[s]}</span>;
+}
+
+export function Chip({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return <span className={"inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 " + className}>{children}</span>;
 }
