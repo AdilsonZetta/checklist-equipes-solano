@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, ChevronLeft, ChevronRight, Clock, Pencil, RefreshCw } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Clock, Lock, Pencil, RefreshCw, Unlock } from "lucide-react";
 import { useAuth } from "../auth";
 import { supabase } from "../lib/supabase";
 import { useTeams } from "../lib/data";
 import type { ItemStatus, Run } from "../lib/types";
-import { visibleTo } from "../lib/schedule";
-import { addDays, displayStatus, fmtDate, fmtTime, pct, shiftOrder, todayStr } from "../lib/utils";
+import { isItemAvailable, visibleTo } from "../lib/schedule";
+import { useSpNow, addDays, displayStatus, fmtDate, fmtTime, pct, shiftOrder, todayStr } from "../lib/utils";
 import { Badge, Empty, PageHeader, Progress, Spinner, TeamDot } from "../components/ui";
 
-type Lite = { run_id: string; status: ItemStatus; assigned_to: string[]; priority: string };
-type View = Run & { vTotal: number; vDone: number; vIssues: number; vCritical: number; mine: number };
+type Lite = { run_id: string; status: ItemStatus; assigned_to: string[]; priority: string; available_from: string | null };
+type View = Run & { vTotal: number; vDone: number; vIssues: number; vCritical: number; mine: number; vLocked: number; vPending: number; opensAt: string | null };
 
 export default function Today() {
   const today = todayStr();
@@ -23,6 +23,7 @@ export default function Today() {
   const [items, setItems] = useState<Lite[]>([]);
   const [loading, setLoading] = useState(true);
   const { teams } = useTeams();
+  const now = useSpNow();
   const canManage = useCallback((teamId: string) => isAdmin || leaderTeams.includes(teamId), [isAdmin, leaderTeams]);
 
   const load = useCallback(async (generate = false) => {
@@ -32,7 +33,7 @@ export default function Today() {
     const rs = (data as Run[]) ?? [];
     setRuns(rs);
     if (rs.length) {
-      const { data: its } = await supabase.from("chk_run_items").select("run_id,status,assigned_to,priority").in("run_id", rs.map((r) => r.id));
+      const { data: its } = await supabase.from("chk_run_items").select("run_id,status,assigned_to,priority,available_from").in("run_id", rs.map((r) => r.id));
       setItems((its as Lite[]) ?? []);
     } else setItems([]);
     setLoading(false);
@@ -50,13 +51,17 @@ export default function Today() {
     const all = items.filter((i) => i.run_id === r.id);
     const mgr = canManage(r.team_id) && !onlyMine;
     const vis = mgr ? all : all.filter((i) => visibleTo(i.assigned_to, uid));
+    const lockedList = vis.filter((i) => i.status === "pending" && i.available_from && !isItemAvailable(r.run_date, i.available_from, now));
     return {
       ...r, vTotal: vis.length, vDone: vis.filter((i) => i.status !== "pending").length, vIssues: vis.filter((i) => i.status === "issue").length,
       vCritical: vis.filter((i) => i.status === "pending" && i.priority === "critica").length,
       mine: all.filter((i) => i.assigned_to?.includes(uid) && i.status === "pending").length,
+      vPending: vis.filter((i) => i.status === "pending").length,
+      vLocked: lockedList.length,
+      opensAt: lockedList.map((i) => i.available_from!.slice(0, 5)).sort()[0] ?? null,
     };
   }).filter((r) => r.vTotal > 0)
-    .sort((a, b) => shiftOrder(a.shift) - shiftOrder(b.shift) || (a.due_time ?? "99").localeCompare(b.due_time ?? "99")), [runs, items, team, onlyMine, uid, canManage]);
+    .sort((a, b) => shiftOrder(a.shift) - shiftOrder(b.shift) || (a.due_time ?? "99").localeCompare(b.due_time ?? "99")), [runs, items, team, onlyMine, uid, canManage, now]);
   const totals = views.reduce((acc, r) => ({ d: acc.d + r.vDone, t: acc.t + r.vTotal, c: acc.c + (r.vDone === r.vTotal ? 1 : 0), i: acc.i + r.vIssues }), { d: 0, t: 0, c: 0, i: 0 });
   const groups = useMemo(() => {
     const m = new Map<string, View[]>();
@@ -110,11 +115,19 @@ export default function Today() {
                     <div key={r.id} className="card p-0 transition hover:border-brand-300">
                     <Link to={"/execucao/" + r.id + (onlyMine ? "?minhas=1" : "")} className="block p-4 active:scale-[.99]">
                       <div className="mb-1 flex items-start justify-between gap-2">
-                        <div className="font-semibold text-slate-900">{r.title}</div><Badge status={st} />
+                        <div className="font-semibold text-slate-900">{r.title}</div>
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          {r.vLocked > 0 && r.vLocked === r.vPending
+                            ? <span className="inline-flex items-center gap-1 rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-semibold text-white"><Lock size={12} />Abre às {r.opensAt}</span>
+                            : <Badge status={st} />}
+                        </div>
                       </div>
                       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
                         {tm && <span className="flex items-center gap-1.5"><TeamDot color={tm.color} />{tm.name}</span>}
-                        {r.due_time && <span className="flex items-center gap-1"><Clock size={12} />até {fmtTime(r.due_time)}</span>}
+                        {r.available_from && r.due_time ? <span className="flex items-center gap-1 font-semibold text-slate-600"><Clock size={12} />{fmtTime(r.available_from)} – {fmtTime(r.due_time)}</span>
+                          : r.available_from ? <span className="flex items-center gap-1"><Unlock size={12} />Libera às {fmtTime(r.available_from)}</span>
+                          : r.due_time && <span className="flex items-center gap-1"><Clock size={12} />até {fmtTime(r.due_time)}</span>}
+                        {r.vLocked > 0 && r.vLocked < r.vPending && <span className="flex items-center gap-1 font-semibold text-slate-600"><Lock size={12} />{r.vLocked} liberam às {r.opensAt}+</span>}
                         {r.mine > 0 && <span className="font-semibold text-brand-700">{r.mine} atribuída(s) a você</span>}
                         {r.vCritical > 0 && <span className="font-semibold text-red-600">⚠ {r.vCritical} crítica(s) pendente(s)</span>}
                         {r.vIssues > 0 && <span className="flex items-center gap-1 font-semibold text-red-600"><AlertTriangle size={12} />{r.vIssues} com problema</span>}

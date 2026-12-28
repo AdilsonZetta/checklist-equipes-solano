@@ -12,12 +12,12 @@ import { RecurrencePicker } from "../components/RecurrencePicker";
 
 type ItemDraft = ScheduleRule<ItemRecurrence> & {
   key: string; id?: string; title: string; description: string; required: boolean; requires_note: boolean;
-  start_date: string | null; assigned_to: string[]; priority: Priority; due_time: string | null; instructions: string; active: boolean;
+  start_date: string | null; assigned_to: string[]; priority: Priority; due_time: string | null; instructions: string; active: boolean; available_from: string | null;
 };
 let seq = 0;
 const newItem = (title = "", p: Partial<ItemDraft> = {}): ItemDraft => ({
   key: "n" + ++seq, title, description: "", required: true, requires_note: false, recurrence: "inherit", weekdays: [], month_day: null,
-  year_month: null, once_date: null, start_date: null, assigned_to: [], priority: "media", due_time: null, instructions: "", active: true, ...p,
+  year_month: null, once_date: null, start_date: null, assigned_to: [], priority: "media", due_time: null, instructions: "", active: true, available_from: null, ...p,
 });
 const PRESETS: { name: string; shift: string; due: string; items: string[] }[] = [
   { name: "Abertura da loja", shift: "Abertura", due: "09:00", items: ["Desativar alarme e conferir portas", "Ligar luzes, ar-condicionado e equipamentos", "Conferir fundo de caixa", "Verificar limpeza do salão e banheiros", "Conferir estoque de itens críticos", "Abrir sistema / PDV"] },
@@ -102,7 +102,7 @@ export default function TemplateEditor() {
       const rec = tplLike.recurrence;
       const payload = {
         team_id: t.team_id, title: (duplicate ? t.title + " (cópia)" : t.title).trim(), description: t.description || null, shift: t.shift?.trim() || "Geral",
-        due_time: t.due_time || null, recurrence: rec,
+        due_time: t.due_time || null, available_from: t.available_from || null, recurrence: rec,
         weekdays: rec === "weekly_days" || rec === "weekly" || rec === "biweekly" ? tplLike.weekdays : [],
         month_day: rec === "monthly" || rec === "yearly" ? tplLike.month_day ?? 1 : null, year_month: rec === "yearly" ? tplLike.year_month ?? 1 : null,
         once_date: rec === "once" ? tplLike.once_date : null, start_date: t.start_date || today, end_date: t.end_date || null, active: t.active ?? true,
@@ -121,7 +121,7 @@ export default function TemplateEditor() {
           month_day: r === "monthly" || r === "yearly" ? i.month_day ?? 1 : null, year_month: r === "yearly" ? i.year_month ?? 1 : null,
           once_date: r === "once" ? i.once_date : null, start_date: r === "inherit" || r === "once" ? null : i.start_date || null,
           assigned_to: i.assigned_to.filter((u) => members.includes(u)), priority: i.priority, due_time: i.due_time || null,
-          instructions: i.instructions.trim() || null, active: i.active,
+          instructions: i.instructions.trim() || null, active: i.active, available_from: i.available_from || null,
         };
       };
       if (!duplicate && !isNew) {
@@ -167,10 +167,12 @@ export default function TemplateEditor() {
       <div className="card mb-4 space-y-3">
         <div><label className="label">Nome do checklist</label><input className="input" value={t.title ?? ""} onChange={(e) => setT({ ...t, title: e.target.value })} placeholder="Ex.: Abertura da loja" /></div>
         <div><label className="label">Descrição / instruções (opcional)</label><textarea className="input" rows={2} value={t.description ?? ""} onChange={(e) => setT({ ...t, description: e.target.value })} /></div>
+        <div><label className="label">Equipe</label><select className="input" value={t.team_id ?? ""} onChange={(e) => setT({ ...t, team_id: e.target.value })}>{manageable.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
         <div className="grid grid-cols-2 gap-3">
-          <div><label className="label">Equipe</label><select className="input" value={t.team_id ?? ""} onChange={(e) => setT({ ...t, team_id: e.target.value })}>{manageable.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
-          <div><label className="label">Prazo (horário)</label><input type="time" className="input" value={t.due_time?.slice(0, 5) ?? ""} onChange={(e) => setT({ ...t, due_time: e.target.value || null })} /></div>
+          <div><label className="label">Disponível a partir das</label><input type="time" className="input" value={t.available_from?.slice(0, 5) ?? ""} onChange={(e) => setT({ ...t, available_from: e.target.value || null })} /></div>
+          <div><label className="label">Horário limite (até)</label><input type="time" className="input" value={t.due_time?.slice(0, 5) ?? ""} onChange={(e) => setT({ ...t, due_time: e.target.value || null })} /></div>
         </div>
+        <p className="-mt-1 text-xs text-slate-500">Antes do horário de liberação ninguém consegue marcar as tarefas (ex.: fechamento só a partir das 20:30). Vazio = liberado o dia todo.</p>
         <div><label className="label">Turno / horário</label>
           <div className="flex flex-wrap gap-1.5">
             {SHIFTS.map((s) => <button type="button" key={s} onClick={() => { setCustomShift(false); setT({ ...t, shift: s }); }} className={"rounded-full px-3 py-1.5 text-sm font-medium " + (!customShift && t.shift === s ? "bg-brand-700 text-white" : "bg-slate-100 text-slate-700")}>{s}</button>)}
@@ -214,6 +216,7 @@ export default function TemplateEditor() {
                     <Chip className={it.recurrence === "inherit" ? "" : "bg-orange-100 text-orange-800"}><CalendarClock size={11} />{it.recurrence === "inherit" ? recurrenceText(tplLike) : recurrenceText(it)}</Chip>
                     <PriorityBadge p={it.priority} hideMedia />
                     {it.assigned_to.length > 0 && <Chip className="bg-brand-50 text-brand-800"><User size={11} />{it.assigned_to.map((u) => nameOf(u).split(" ")[0]).join(", ")}</Chip>}
+                    {it.available_from && <Chip className="bg-slate-800 text-white">🔒 a partir de {fmtTime(it.available_from)}</Chip>}
                     {it.due_time && <Chip><Clock size={11} />até {fmtTime(it.due_time)}</Chip>}
                     {!it.required && <Chip>Opcional</Chip>}
                     {it.requires_note && <Chip>Exige obs.</Chip>}
@@ -262,11 +265,13 @@ export default function TemplateEditor() {
                     ))}</div>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
+                    <div><label className="label">Disponível a partir das</label><input type="time" className="input" value={it.available_from?.slice(0, 5) ?? ""} onChange={(e) => upd(it.key, { available_from: e.target.value || null })} />
+                      <p className="mt-1 text-[11px] text-slate-500">Vazio = igual ao checklist{t.available_from ? " (" + fmtTime(t.available_from) + ")" : " (liberado o dia todo)"}.</p></div>
                     <div><label className="label">Horário limite próprio</label><input type="time" className="input" value={it.due_time?.slice(0, 5) ?? ""} onChange={(e) => upd(it.key, { due_time: e.target.value || null })} />
                       <p className="mt-1 text-[11px] text-slate-500">Vazio = prazo do checklist{t.due_time ? " (" + fmtTime(t.due_time) + ")" : ""}.</p></div>
-                    <div><label className="label">Detalhe curto</label><input className="input" value={it.description} onChange={(e) => upd(it.key, { description: e.target.value })} placeholder="Ex.: usar produto X" /></div>
                   </div>
-                  <div><label className="label">Instruções / ajuda (passo a passo)</label>
+                  <div><label className="label">Detalhe curto</label><input className="input" value={it.description} onChange={(e) => upd(it.key, { description: e.target.value })} placeholder="Ex.: usar produto X" /></div>
+<div><label className="label">Instruções / ajuda (passo a passo)</label>
                     <textarea className="input" rows={3} maxLength={4000} value={it.instructions} onChange={(e) => upd(it.key, { instructions: e.target.value })} placeholder="Explique como executar. Aparece em um botão 'Como fazer' na hora de ticar." /></div>
                   <div className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-3">
                     <label className="flex items-center gap-2"><input type="checkbox" checked={it.required} onChange={(e) => upd(it.key, { required: e.target.checked })} />Obrigatória</label>

@@ -1,5 +1,6 @@
 import type { ItemRecurrence, ItemStatus, Priority, Recurrence, Run, ScheduleRule } from "./types";
-import { dayOfWeek } from "./schedule";
+import { useEffect, useState } from "react";
+import { dayOfWeek, type SpNow } from "./schedule";
 
 const TZ = "America/Sao_Paulo";
 
@@ -104,4 +105,18 @@ export function downloadCsv(name: string, rows: string[][]) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
   a.download = name; a.click();
+}
+
+export function nowSp(): SpNow { return { date: todayStr(), time: nowTimeStr() }; }
+/** Relógio de Brasília que se atualiza sozinho (padrão: a cada 30 s) para liberar tarefas no minuto certo. */
+export function useSpNow(intervalMs = 30000): SpNow {
+  const [now, setNow] = useState<SpNow>(nowSp);
+  useEffect(() => {
+    const tick = () => setNow((p) => { const n = nowSp(); return n.date === p.date && n.time === p.time ? p : n; });
+    const t = setInterval(tick, intervalMs);
+    const onVis = () => tick();
+    document.addEventListener("visibilitychange", onVis);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
+  }, [intervalMs]);
+  return now;
 }

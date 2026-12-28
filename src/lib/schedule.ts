@@ -76,3 +76,17 @@ export function ruleError(r: ScheduleRule<ItemRecurrence>): string | null {
   if (r.recurrence === "once" && !r.once_date) return "informe a data";
   return null;
 }
+
+/** Data e hora atuais em Brasília ("YYYY-MM-DD", "HH:MM"). */
+export interface SpNow { date: string; time: string }
+
+/**
+ * Horário de liberação: a tarefa só pode ser marcada a partir de availableFrom no dia do checklist.
+ * Dias anteriores (atrasadas) ficam liberados; dias futuros ficam bloqueados.
+ */
+export function isItemAvailable(runDate: string, availableFrom: string | null | undefined, now: SpNow): boolean {
+  if (runDate < now.date) return true;
+  if (runDate > now.date) return false;
+  if (!availableFrom) return true;
+  return now.time >= availableFrom.slice(0, 5);
+}

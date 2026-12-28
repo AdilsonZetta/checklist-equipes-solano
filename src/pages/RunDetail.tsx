@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { AlertTriangle, ArrowLeft, Ban, Pencil, RefreshCw, Check, ChevronDown, ChevronUp, Clock, HelpCircle, MessageSquare, RotateCcw, ScrollText, User } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Ban, Lock, Pencil, RefreshCw, Check, ChevronDown, ChevronUp, Clock, HelpCircle, MessageSquare, RotateCcw, ScrollText, User } from "lucide-react";
 import { useAuth } from "../auth";
 import { errMsg, supabase } from "../lib/supabase";
 import { useProfiles } from "../lib/data";
 import type { ItemStatus, LogRow, Run, RunItem } from "../lib/types";
-import { visibleTo } from "../lib/schedule";
-import { displayStatus, fmtDate, fmtDateTime, fmtTime, itemLate, pct, todayStr } from "../lib/utils";
+import { isItemAvailable, visibleTo } from "../lib/schedule";
+import { useSpNow, displayStatus, fmtDate, fmtDateTime, fmtTime, itemLate, pct, todayStr } from "../lib/utils";
 import { Badge, Chip, ErrorBox, ItemStatusBadge, PriorityBadge, Progress, Spinner } from "../components/ui";
 
 type NoteMode = "note" | "issue" | "done";
@@ -31,6 +31,7 @@ export default function RunDetail() {
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const { nameOf } = useProfiles();
+  const now = useSpNow();
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -57,6 +58,10 @@ export default function RunDetail() {
 
   async function setStatus(it: RunItem, status: ItemStatus, newNote?: string) {
     setErr(null);
+    if (status !== "pending" && run && !isItemAvailable(run.run_date, it.available_from, now)) {
+      setErr(it.available_from ? "Esta tarefa só fica disponível para marcação a partir das " + fmtTime(it.available_from) + "." : "Esta tarefa ainda não está disponível.");
+      return;
+    }
     if (status === "done" && it.requires_note && !(newNote ?? it.note)?.trim()) { setNote({ id: it.id, mode: "done" }); setNoteDraft(it.note ?? ""); return; }
     if (status === "issue" && !(newNote ?? "").trim()) { setNote({ id: it.id, mode: "issue" }); setNoteDraft(it.note ?? ""); return; }
     setBusy(it.id);
@@ -109,6 +114,7 @@ export default function RunDetail() {
         <div className="mb-1 flex items-start justify-between gap-2"><h1 className="text-lg font-bold">{run.title}</h1><Badge status={st} /></div>
         <div className="mb-3 flex flex-wrap gap-x-3 text-xs text-slate-500">
           <span>{fmtDate(run.run_date, { weekday: "long", day: "2-digit", month: "2-digit" })}</span><span>{run.shift}</span>
+          {run.available_from && <span className="flex items-center gap-1"><Lock size={12} />disponível a partir das {fmtTime(run.available_from)}</span>}
           {run.due_time && <span className="flex items-center gap-1"><Clock size={12} />prazo {fmtTime(run.due_time)}</span>}
         </div>
         <div className="mb-1 flex justify-between text-sm font-semibold"><span>{sDone}/{shown.length} — {pct(sDone, shown.length)}%{shown.length !== items.length ? " (suas)" : ""}</span>
@@ -134,21 +140,23 @@ export default function RunDetail() {
       {shown.length === 0 && <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">Nenhuma tarefa para este filtro.</div>}
       <ul className="space-y-2">
         {shown.map((it) => {
-          const late = itemLate(run.run_date, it.status, it.due_time ?? run.due_time);
+          const locked = it.status === "pending" && !future && !isItemAvailable(run.run_date, it.available_from, now);
+          const late = !locked && itemLate(run.run_date, it.status, it.due_time ?? run.due_time);
           const editing = note?.id === it.id;
           return (
-          <li key={it.id} className={"rounded-2xl border p-3 shadow-sm transition " + CARD[it.status] + (late ? " ring-1 ring-red-200" : "")}>
+          <li key={it.id} className={"rounded-2xl border p-3 shadow-sm transition " + (locked ? "border-dashed border-slate-300 bg-slate-50/80" : CARD[it.status]) + (late ? " ring-1 ring-red-200" : "")}>
             <div className="flex items-start gap-3">
-              <button disabled={busy === it.id || future} onClick={() => setStatus(it, it.status === "done" ? "pending" : "done")} aria-label={it.status === "done" ? "Desmarcar" : "Concluir"}
+              <button disabled={busy === it.id || future || locked} title={locked ? "Disponível às " + fmtTime(it.available_from) : undefined} onClick={() => setStatus(it, it.status === "done" ? "pending" : "done")} aria-label={it.status === "done" ? "Desmarcar" : "Concluir"}
                 className={"flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 transition active:scale-90 " +
-                  (it.status === "done" ? "border-emerald-500 bg-emerald-500 text-white" : it.status === "issue" ? "border-red-500 bg-red-500 text-white" : it.status === "na" ? "border-slate-400 bg-slate-300 text-white" : "border-slate-300 bg-white text-transparent hover:border-brand-500")}>
-                {it.status === "issue" ? <AlertTriangle size={20} strokeWidth={2.5} /> : it.status === "na" ? <Ban size={20} /> : <Check size={22} strokeWidth={3} />}
+                  (it.status === "done" ? "border-emerald-500 bg-emerald-500 text-white" : it.status === "issue" ? "border-red-500 bg-red-500 text-white" : it.status === "na" ? "border-slate-400 bg-slate-300 text-white" : locked ? "cursor-not-allowed border-slate-300 bg-slate-100 text-slate-400" : "border-slate-300 bg-white text-transparent hover:border-brand-500")}>
+                {locked ? <Lock size={18} /> : it.status === "issue" ? <AlertTriangle size={20} strokeWidth={2.5} /> : it.status === "na" ? <Ban size={20} /> : <Check size={22} strokeWidth={3} />}
               </button>
               <div className="min-w-0 flex-1">
-                <div className={"font-medium " + (it.status === "done" || it.status === "na" ? "text-slate-500 line-through" : "text-slate-900")}>
+                <div className={"font-medium " + (it.status === "done" || it.status === "na" ? "text-slate-500 line-through" : locked ? "text-slate-500" : "text-slate-900")}>
                   {it.title}{it.required && <span className="ml-1 text-red-500" title="Obrigatória">*</span>}
                 </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                  {locked && <Chip className="bg-slate-800 text-white">🔒 Disponível às {fmtTime(it.available_from)}</Chip>}
                   <PriorityBadge p={it.priority} hideMedia />
                   {it.status !== "pending" && <ItemStatusBadge s={it.status} />}
                   {it.due_time && <Chip className={late ? "bg-red-100 text-red-700" : ""}><Clock size={11} />até {fmtTime(it.due_time)}</Chip>}
@@ -169,8 +177,8 @@ export default function RunDetail() {
                     {note!.mode === "issue" && <div className="text-xs font-semibold text-red-700">Descreva o problema / não conformidade encontrada:</div>}
                     <textarea className="input min-h-[70px]" placeholder={note!.mode === "issue" ? "Ex.: extintor vencido, porta com defeito..." : "Observação (ex.: valor do caixa, detalhe...)"} value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} autoFocus />
                     <div className="flex flex-wrap gap-2">
-                      {note!.mode === "issue" && <button className="btn bg-red-600 py-2 text-white hover:bg-red-700" disabled={busy === it.id || future || !noteDraft.trim()} onClick={() => setStatus(it, "issue", noteDraft)}>Registrar problema</button>}
-                      {note!.mode !== "issue" && it.status !== "done" && <button className="btn btn-primary py-2" disabled={busy === it.id || future || (it.requires_note && !noteDraft.trim())} onClick={() => setStatus(it, "done", noteDraft)}>Salvar e concluir</button>}
+                      {note!.mode === "issue" && <button className="btn bg-red-600 py-2 text-white hover:bg-red-700" disabled={busy === it.id || future || locked || !noteDraft.trim()} onClick={() => setStatus(it, "issue", noteDraft)}>Registrar problema</button>}
+                      {note!.mode !== "issue" && it.status !== "done" && <button className="btn btn-primary py-2" disabled={busy === it.id || future || locked || (it.requires_note && !noteDraft.trim())} onClick={() => setStatus(it, "done", noteDraft)}>Salvar e concluir</button>}
                       {note!.mode === "note" && <button className="btn btn-ghost py-2" disabled={busy === it.id} onClick={() => saveNoteOnly(it)}>Salvar observação</button>}
                       <button className="btn py-2 text-slate-500" onClick={() => setNote(null)}>Cancelar</button>
                     </div>
@@ -178,7 +186,9 @@ export default function RunDetail() {
                 )}
                 {!editing && !future && (
                   <div className="mt-2 flex flex-wrap gap-1.5">
-                    {it.status === "pending" ? (<>
+                    {locked ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500"><Lock size={12} />Concluir, Com problema e N/A liberam às {fmtTime(it.available_from)}</span>
+                    ) : it.status === "pending" ? (<>
                       <button disabled={busy === it.id} onClick={() => setStatus(it, "issue")} className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"><AlertTriangle size={13} />Com problema</button>
                       <button disabled={busy === it.id} onClick={() => setStatus(it, "na")} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50"><Ban size={13} />N/A</button>
                     </>) : (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dueItems, itemIsDue, ruleIsDue, visibleTo, type ItemLike, type TemplateLike } from "./schedule";
+import { dueItems, isItemAvailable, itemIsDue, ruleIsDue, visibleTo, type ItemLike, type TemplateLike } from "./schedule";
 import type { Recurrence, ScheduleRule } from "./types";
 
 const rule = (recurrence: Recurrence, p: Partial<ScheduleRule> = {}): ScheduleRule => ({ recurrence, weekdays: [], month_day: null, year_month: null, once_date: null, ...p });
@@ -86,5 +86,27 @@ describe("responsável", () => {
     expect(visibleTo(null, "u1")).toBe(true);
     expect(visibleTo(["u1", "u2"], "u2")).toBe(true);
     expect(visibleTo(["u1"], "u2")).toBe(false);
+  });
+});
+
+describe("horário de liberação (isItemAvailable)", () => {
+  const now = { date: "2026-12-28", time: "14:30" };
+  it("dia anterior: sempre liberada (tarefa atrasada pode ser concluída)", () => {
+    expect(isItemAvailable("2026-12-27", "20:30", now)).toBe(true);
+    expect(isItemAvailable("2026-12-27", null, now)).toBe(true);
+  });
+  it("hoje antes do horário: bloqueada", () => {
+    expect(isItemAvailable("2026-12-28", "20:30", now)).toBe(false);
+    expect(isItemAvailable("2026-12-28", "14:31:00", now)).toBe(false);
+  });
+  it("hoje no minuto exato e depois: liberada", () => {
+    expect(isItemAvailable("2026-12-28", "14:30:00", now)).toBe(true);
+    expect(isItemAvailable("2026-12-28", "08:00", now)).toBe(true);
+    expect(isItemAvailable("2026-12-28", "20:30", { date: "2026-12-28", time: "20:30" })).toBe(true);
+  });
+  it("hoje sem horário: liberada", () => { expect(isItemAvailable("2026-12-28", null, now)).toBe(true); });
+  it("dia futuro: bloqueada", () => {
+    expect(isItemAvailable("2026-12-29", null, now)).toBe(false);
+    expect(isItemAvailable("2026-12-29", "00:00", now)).toBe(false);
   });
 });
